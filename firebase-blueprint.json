@@ -1,0 +1,139 @@
+{
+  "entities": {
+    "FarmerProfile": {
+      "title": "FarmerProfile",
+      "description": "Farmer account profile, land details, address preference, and officer sharing consent.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "phone": { "type": "string", "maxLength": 20 },
+        "name": { "type": "string", "maxLength": 120 },
+        "village": { "type": "string", "maxLength": 120 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "district": { "type": "string", "maxLength": 120 },
+        "state": { "type": "string", "maxLength": 120 },
+        "landArea": { "type": "number" },
+        "landUnit": { "type": "string", "enum": ["acre", "hectare", "bigha"] },
+        "bighaType": { "type": "string", "maxLength": 40 },
+        "mainCrops": { "type": "array" },
+        "language": { "type": "string", "enum": ["hi", "en", "pa", "mai", "bho", "bgc"] },
+        "addressTerm": { "type": "string", "enum": ["bhai", "behen", "kisan_ji"] },
+        "officerConsent": { "type": "boolean" },
+        "replyCount": { "type": "number" },
+        "isDemo": { "type": "boolean" }
+      },
+      "required": ["uid", "phone", "name", "village", "pincode", "district", "state", "landArea", "landUnit", "mainCrops", "language", "addressTerm", "officerConsent", "replyCount"]
+    },
+    "DiaryEntry": {
+      "title": "DiaryEntry",
+      "description": "Timeline record inside a farmer's private diary.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["crop_check", "crop_advice", "conversation", "loss_report", "weather_warning", "remedy"] },
+        "crop": { "type": "string", "maxLength": 80 },
+        "season": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 200 },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "spokenText": { "type": "string", "maxLength": 4000 },
+        "dateISO": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "type", "crop", "season", "title", "summary", "spokenText", "dateISO"]
+    },
+    "CropCheck": {
+      "title": "CropCheck",
+      "description": "Saved leaf check diagnosis and seeded remedy reference.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "crop": { "type": "string", "maxLength": 80 },
+        "season": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "crop", "season", "createdAt"]
+    },
+    "LossReport": {
+      "title": "LossReport",
+      "description": "Farmer crop loss report and distress score calculation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "crop": { "type": "string", "maxLength": 80 },
+        "cause": { "type": "string", "maxLength": 200 },
+        "problemKey": { "type": "string", "maxLength": 80 },
+        "sownArea": { "type": "number" },
+        "areaLost": { "type": "number" },
+        "unit": { "type": "string", "enum": ["acre", "hectare", "bigha"] },
+        "severity": { "type": "string", "enum": ["mild", "moderate", "severe", "unknown"] },
+        "dateOfLoss": { "type": "string", "maxLength": 40 },
+        "season": { "type": "string", "maxLength": 40 },
+        "alertSentToOfficer": { "type": "boolean" }
+      },
+      "required": ["id", "ownerId", "crop", "cause", "problemKey", "sownArea", "areaLost", "unit", "severity", "dateOfLoss", "season", "alertSentToOfficer"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app notification for a farmer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["urgent", "action", "info"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 1500 },
+        "spokenText": { "type": "string", "maxLength": 1500 },
+        "read": { "type": "boolean" }
+      },
+      "required": ["id", "ownerId", "type", "title", "body", "spokenText", "read"]
+    },
+    "NeighbourhoodSignal": {
+      "title": "NeighbourhoodSignal",
+      "description": "Anonymised coarse location crop problem signal with zero PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "crop": { "type": "string", "maxLength": 80 },
+        "problemKey": { "type": "string", "maxLength": 80 },
+        "coarseLat": { "type": "number" },
+        "coarseLng": { "type": "number" },
+        "season": { "type": "string", "maxLength": 40 },
+        "farmerAnonHash": { "type": "string", "maxLength": 64 },
+        "reportedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "crop", "problemKey", "coarseLat", "coarseLng", "season", "farmerAnonHash", "reportedAt"]
+    },
+    "OfficerAlert": {
+      "title": "OfficerAlert",
+      "description": "High-distress crop loss alert visible strictly to allow-listed agriculture officers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "farmerUid": { "type": "string", "maxLength": 128 },
+        "farmerName": { "type": "string", "maxLength": 120 },
+        "farmerPhone": { "type": "string", "maxLength": 20 },
+        "village": { "type": "string", "maxLength": 120 },
+        "district": { "type": "string", "maxLength": 120 },
+        "state": { "type": "string", "maxLength": 120 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "crop": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["new", "verified", "resolved"] },
+        "officerNote": { "type": "string", "maxLength": 2000 },
+        "lastOfficerMessage": { "type": "string", "maxLength": 1500 },
+        "acknowledgedByOfficer": { "type": "boolean" }
+      },
+      "required": ["id", "farmerUid", "farmerName", "farmerPhone", "village", "district", "state", "pincode", "crop", "status", "officerNote", "lastOfficerMessage", "acknowledgedByOfficer"]
+    }
+  },
+  "firestore": {
+    "/farmers/{uid}": { "schema": "FarmerProfile", "description": "Private farmer profile documents." },
+    "/farmers/{uid}/diary/{entryId}": { "schema": "DiaryEntry", "description": "Private farmer diary timeline." },
+    "/farmers/{uid}/cropChecks/{checkId}": { "schema": "CropCheck", "description": "Private leaf photo check results." },
+    "/farmers/{uid}/lossReports/{reportId}": { "schema": "LossReport", "description": "Private farmer loss reports." },
+    "/farmers/{uid}/notifications/{notifId}": { "schema": "AppNotification", "description": "Farmer in-app notifications." },
+    "/neighbourhoodSignals/{signalId}": { "schema": "NeighbourhoodSignal", "description": "Anonymised coarse location crop problem signals." },
+    "/officerAlerts/{alertId}": { "schema": "OfficerAlert", "description": "Allow-listed officer alerts." }
+  }
+}

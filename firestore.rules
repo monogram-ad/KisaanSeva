@@ -1,0 +1,287 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isOfficer() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true &&
+          request.auth.token.email == 'aditya.sharma.7521@gmail.com') ||
+        exists(/databases/$(database)/documents/officers/$(request.auth.uid))
+      );
+    }
+
+    function isValidFarmerProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'phone', 'name', 'village', 'pincode', 'district', 'state',
+          'landArea', 'landUnit', 'mainCrops', 'language', 'addressTerm',
+          'officerConsent', 'replyCount'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'phone', 'name', 'village', 'pincode', 'district', 'state',
+          'landArea', 'landUnit', 'bighaType', 'mainCrops', 'language', 'addressTerm',
+          'officerConsent', 'officerConsentAt', 'location', 'replyCount', 'isDemo',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.village is string && data.village.size() <= 120
+        && data.pincode is string && data.pincode.size() <= 10
+        && data.district is string && data.district.size() <= 120
+        && data.state is string && data.state.size() <= 120
+        && data.landArea is number && data.landArea >= 0 && data.landArea <= 100000
+        && data.landUnit in ['acre', 'hectare', 'bigha']
+        && (!('bighaType' in data) || (data.bighaType is string && data.bighaType.size() <= 40))
+        && data.mainCrops is list && data.mainCrops.size() <= 15
+        && (data.mainCrops.size() == 0 || data.mainCrops[0] is string)
+        && data.language in ['hi', 'en', 'pa', 'mai', 'bho', 'bgc']
+        && data.addressTerm in ['bhai', 'behen', 'kisan_ji']
+        && data.officerConsent is bool
+        && data.replyCount is number && data.replyCount >= 0 && data.replyCount <= 1000000
+        && (!('isDemo' in data) || data.isDemo is bool);
+    }
+
+    function isValidDiaryEntry(data, uid) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'type', 'crop', 'season', 'title', 'summary', 'spokenText', 'dateISO', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'type', 'crop', 'season', 'title', 'summary', 'spokenText',
+          'details', 'photoDataUrl', 'previousPhotoDataUrl', 'dateISO', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId == uid
+        && data.type in ['crop_check', 'crop_advice', 'conversation', 'loss_report', 'weather_warning', 'remedy']
+        && data.crop is string && data.crop.size() <= 80
+        && data.season is string && data.season.size() <= 40
+        && data.title is string && data.title.size() <= 200
+        && data.summary is string && data.summary.size() <= 4000
+        && data.spokenText is string && data.spokenText.size() <= 4000
+        && data.dateISO is string && data.dateISO.size() <= 40
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 350000))
+        && (!('previousPhotoDataUrl' in data) || (data.previousPhotoDataUrl is string && data.previousPhotoDataUrl.size() <= 350000));
+    }
+
+    function isValidCropCheck(data, uid) {
+      return data.keys().hasAll(['id', 'ownerId', 'crop', 'photoDataUrl', 'analysis', 'season', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'crop', 'photoDataUrl', 'previousPhotoId', 'previousPhotoDataUrl',
+          'analysis', 'remedy', 'followUpDueAt', 'season', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId == uid
+        && data.crop is string && data.crop.size() <= 80
+        && data.season is string && data.season.size() <= 40
+        && data.photoDataUrl is string && data.photoDataUrl.size() <= 350000
+        && (!('previousPhotoDataUrl' in data) || (data.previousPhotoDataUrl is string && data.previousPhotoDataUrl.size() <= 350000))
+        && data.analysis is map
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidLossReport(data, uid) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'crop', 'cause', 'problemKey', 'sownArea', 'areaLost',
+          'unit', 'severity', 'dateOfLoss', 'season', 'breakdown', 'alertSentToOfficer', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'crop', 'cause', 'problemKey', 'sownArea', 'areaLost',
+          'unit', 'bighaType', 'severity', 'dateOfLoss', 'season', 'photoDataUrl',
+          'breakdown', 'alertSentToOfficer', 'alertBlockedReason', 'confirmedLocation',
+          'isDemo', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId == uid
+        && data.crop is string && data.crop.size() <= 80
+        && data.cause is string && data.cause.size() <= 200
+        && data.problemKey is string && data.problemKey.size() <= 80
+        && data.sownArea is number && data.sownArea > 0 && data.sownArea <= 100000
+        && data.areaLost is number && data.areaLost >= 0 && data.areaLost <= 100000
+        && data.unit in ['acre', 'hectare', 'bigha']
+        && data.severity in ['mild', 'moderate', 'severe', 'unknown']
+        && data.dateOfLoss is string && data.dateOfLoss.size() <= 40
+        && data.season is string && data.season.size() <= 40
+        && data.breakdown is map
+        && data.alertSentToOfficer is bool
+        && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 350000))
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidNotification(data, uid) {
+      return data.keys().hasAll(['id', 'ownerId', 'type', 'title', 'body', 'spokenText', 'read', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'type', 'title', 'body', 'spokenText', 'read', 'acknowledgedAt', 'source', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId == uid
+        && data.type in ['urgent', 'action', 'info']
+        && data.title is string && data.title.size() <= 200
+        && data.body is string && data.body.size() <= 1500
+        && data.spokenText is string && data.spokenText.size() <= 1500
+        && data.read is bool
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidSignal(data) {
+      // Strictly anonymised: NO name, phone, email, uid, or exact coords allowed!
+      return data.keys().hasAll(['id', 'crop', 'problemKey', 'coarseLat', 'coarseLng', 'season', 'farmerAnonHash', 'reportedAt'])
+        && data.keys().hasOnly(['id', 'crop', 'problemKey', 'coarseLat', 'coarseLng', 'season', 'farmerAnonHash', 'reportedAt', 'isDemo'])
+        && isValidId(data.id)
+        && data.crop is string && data.crop.size() <= 80
+        && data.problemKey is string && data.problemKey.size() <= 80
+        && data.coarseLat is number && data.coarseLat >= -90 && data.coarseLat <= 90
+        && data.coarseLng is number && data.coarseLng >= -180 && data.coarseLng <= 180
+        && data.season is string && data.season.size() <= 40
+        && data.farmerAnonHash is string && data.farmerAnonHash.size() >= 8 && data.farmerAnonHash.size() <= 64
+        && data.reportedAt is string && data.reportedAt.size() <= 40
+        && (!('isDemo' in data) || data.isDemo is bool);
+    }
+
+    function isValidOfficerAlert(data) {
+      return data.keys().hasAll([
+          'id', 'farmerUid', 'farmerName', 'farmerPhone', 'village', 'district', 'state', 'pincode',
+          'lat', 'lng', 'crop', 'cause', 'problemKey', 'sownArea', 'areaLost', 'unit',
+          'score', 'tier', 'breakdown', 'triggerReason', 'status', 'officerNote',
+          'lastOfficerMessage', 'acknowledgedByOfficer', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'farmerUid', 'farmerName', 'farmerPhone', 'village', 'district', 'state', 'pincode',
+          'lat', 'lng', 'crop', 'cause', 'problemKey', 'sownArea', 'areaLost', 'unit',
+          'score', 'tier', 'breakdown', 'triggerReason', 'status', 'officerNote',
+          'lastOfficerMessage', 'acknowledgedByOfficer', 'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.farmerUid is string && data.farmerUid.size() <= 128
+        && data.farmerName is string && data.farmerName.size() <= 120
+        && data.farmerPhone is string && data.farmerPhone.size() <= 20
+        && data.village is string && data.village.size() <= 120
+        && data.district is string && data.district.size() <= 120
+        && data.state is string && data.state.size() <= 120
+        && data.pincode is string && data.pincode.size() <= 10
+        && data.lat is number && data.lng is number
+        && data.crop is string && data.crop.size() <= 80
+        && data.cause is string && data.cause.size() <= 200
+        && data.problemKey is string && data.problemKey.size() <= 80
+        && data.score is number && data.score >= 0 && data.score <= 100
+        && data.tier in ['advice', 'watchlist', 'alert']
+        && data.status in ['new', 'verified', 'resolved']
+        && data.officerNote is string && data.officerNote.size() <= 2000
+        && data.lastOfficerMessage is string && data.lastOfficerMessage.size() <= 1500
+        && data.acknowledgedByOfficer is bool;
+    }
+
+    // Connection test probe
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Officer allow-list (never writable from clients)
+    match /officers/{uid} {
+      allow get: if isOwner(uid) || isOfficer();
+      allow list, write: if false;
+    }
+
+    // Farmer profile & subcollections (strictly isolated to owner; officer may read profile when reviewing alert)
+    match /farmers/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isOfficer());
+      allow create: if isValidId(uid) && isOwner(uid) && isValidFarmerProfile(incoming(), uid);
+      allow update: if isValidId(uid) && isOwner(uid)
+        && isValidFarmerProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().phone == existing().phone
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'village', 'pincode', 'district', 'state', 'landArea', 'landUnit',
+          'bighaType', 'mainCrops', 'language', 'addressTerm', 'officerConsent',
+          'officerConsentAt', 'location', 'replyCount', 'updatedAt'
+        ]);
+      allow delete: if false;
+      allow list: if isOfficer();
+
+      match /diary/{entryId} {
+        allow get: if isValidId(uid) && isValidId(entryId) && isOwner(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(entryId) && isOwner(uid) && isValidDiaryEntry(incoming(), uid);
+        allow update: if isValidId(uid) && isValidId(entryId) && isOwner(uid)
+          && isValidDiaryEntry(incoming(), uid)
+          && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(uid) && isValidId(entryId) && isOwner(uid);
+      }
+
+      match /cropChecks/{checkId} {
+        allow get: if isValidId(uid) && isValidId(checkId) && isOwner(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(checkId) && isOwner(uid) && isValidCropCheck(incoming(), uid);
+        allow update: if false;
+        allow delete: if isValidId(uid) && isValidId(checkId) && isOwner(uid);
+      }
+
+      match /lossReports/{reportId} {
+        allow get: if isValidId(uid) && isValidId(reportId) && isOwner(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(reportId) && isOwner(uid) && isValidLossReport(incoming(), uid);
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /notifications/{notifId} {
+        allow get: if isValidId(uid) && isValidId(notifId) && isOwner(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(notifId)
+          && (isOwner(uid) || isOfficer())
+          && isValidNotification(incoming(), uid);
+        allow update: if isValidId(uid) && isValidId(notifId) && isOwner(uid)
+          && isValidNotification(incoming(), uid)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'acknowledgedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // Anonymised coarse neighbourhood signals (no PII)
+    match /neighbourhoodSignals/{signalId} {
+      allow get: if isValidId(signalId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.coarseLat is number;
+      allow create: if isValidId(signalId) && isSignedIn() && isValidSignal(incoming());
+      allow update, delete: if false;
+    }
+
+    // Officer alerts: farmers can submit their own (when consented); only verified allow-listed officers can read/list/update
+    match /officerAlerts/{alertId} {
+      allow get: if isValidId(alertId) && isOfficer();
+      allow list: if isOfficer();
+      allow create: if isValidId(alertId) && isSignedIn()
+        && isValidOfficerAlert(incoming())
+        && (incoming().farmerUid == request.auth.uid || isOfficer());
+      allow update: if isValidId(alertId) && isOfficer()
+        && isValidOfficerAlert(incoming())
+        && incoming().farmerUid == existing().farmerUid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'officerNote', 'lastOfficerMessage', 'acknowledgedByOfficer', 'updatedAt'
+        ]);
+      allow delete: if isValidId(alertId) && isOfficer();
+    }
+  }
+}

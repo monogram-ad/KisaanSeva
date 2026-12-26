@@ -1,0 +1,6 @@
+{
+  "name": "Kisan Mitra",
+  "description": "Voice-first farm assistant for Indian farmers with a talking avatar, crop health checks, weather advice, loss distress scoring, and offline diary.",
+  "requestFramePermissions": ["microphone", "camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
