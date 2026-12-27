@@ -183,7 +183,7 @@ function tryBrowserSpeech(
       onFinish?.();
       resolve({
         usedFallback: true,
-        notice: meta.ttsNote || `Voice output is not available for ${meta.englishName} on this device. Showing text reply.`,
+        notice: meta.ttsNote || undefined,
       });
       return;
     }
@@ -200,7 +200,7 @@ function tryBrowserSpeech(
       onFinish?.();
       resolve({
         usedFallback: true,
-        notice: 'Voice playback unavailable for this language. Please read the text.',
+        notice: undefined,
       });
     };
 
@@ -208,13 +208,13 @@ function tryBrowserSpeech(
       window.speechSynthesis.speak(utterance);
       resolve({
         usedFallback: true,
-        notice: 'Using device voice fallback.',
+        notice: undefined,
       });
     } catch {
       onFinish?.();
       resolve({
         usedFallback: true,
-        notice: 'Voice playback unavailable. Please read the text.',
+        notice: undefined,
       });
     }
   });

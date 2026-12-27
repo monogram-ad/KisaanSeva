@@ -1,15 +1,31 @@
 import { TrendingUp, TrendingDown, Minus, HelpCircle, Send, Camera } from 'lucide-react';
 import { buildFieldHealthTimelines, getTrendMeta } from '../shared/fieldHealth.ts';
-import type { CropCheckRecord, DailySnapRecord } from '../shared/types.ts';
+import type { CropCheckRecord, DailySnapRecord, FieldHealthTrend, LanguageCode } from '../shared/types.ts';
+import { t } from '../i18n/translations.ts';
 
 interface FieldHealthTimelineProps {
+  language?: LanguageCode;
   dailySnaps: DailySnapRecord[];
   cropChecks: CropCheckRecord[];
   onAskOfficerForField?: (fieldName: string, crop: string, photoDataUrl?: string) => void;
   onStartDailySnap?: () => void;
 }
 
+function trendLabel(language: LanguageCode, trend: FieldHealthTrend): string {
+  switch (trend) {
+    case 'improving':
+      return t(language, 'trendImproving');
+    case 'same':
+      return t(language, 'trendSame');
+    case 'worse':
+      return t(language, 'trendWorse');
+    default:
+      return t(language, 'trendUnsure');
+  }
+}
+
 export function FieldHealthTimeline({
+  language = 'en',
   dailySnaps,
   cropChecks,
   onAskOfficerForField,
@@ -18,15 +34,12 @@ export function FieldHealthTimeline({
   const groups = buildFieldHealthTimelines(dailySnaps, cropChecks);
 
   return (
-    <section className="kb-card p-5 space-y-4 text-left">
+    <section className="kb-card p-5 space-y-4 text-start">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3">
         <div>
           <h3 className="text-xl text-[var(--kb-primary)] leading-tight">
-            Per-field health timeline
+            {t(language, 'timelineTitle')}
           </h3>
-          <p className="text-sm text-[var(--kb-text-muted)] mt-0.5">
-            Built from your Daily Snaps over time (oldest to newest thumbnails).
-          </p>
         </div>
         {onStartDailySnap && (
           <button
@@ -35,14 +48,14 @@ export function FieldHealthTimeline({
             className="min-h-[48px] px-3.5 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-surface-alt)] text-[var(--kb-text)] text-sm font-bold inline-flex items-center gap-1.5 hover:border-[var(--kb-primary)]"
           >
             <Camera className="w-4 h-4 text-[var(--kb-primary)]" />
-            <span>New snap</span>
+            <span>{t(language, 'liveDailySnap')}</span>
           </button>
         )}
       </div>
 
       {groups.length === 0 ? (
         <p className="text-base text-[var(--kb-text-muted)]">
-          No snaps recorded yet. Take a Live Daily Snap to start tracking each field as improving, same, worse, or unsure.
+          {t(language, 'timelineEmpty')}
         </p>
       ) : (
         <div className="space-y-4">
@@ -69,7 +82,7 @@ export function FieldHealthTimeline({
                       </span>
                     </h4>
                     <p className="text-sm text-[var(--kb-text-muted)] mt-0.5 tabular-nums">
-                      {group.snaps.length} {group.snaps.length === 1 ? 'snap' : 'snaps'} · Latest {group.latestDateISO.slice(0, 10)}
+                      {group.snaps.length} · {group.latestDateISO.slice(0, 10)}
                     </p>
                   </div>
 
@@ -77,11 +90,9 @@ export function FieldHealthTimeline({
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[4px] border text-sm font-bold shrink-0 ${meta.badgeClass}`}
                   >
                     <TrendIcon className="w-4 h-4 shrink-0" />
-                    <span>{meta.label}</span>
+                    <span>{trendLabel(language, group.trend)}</span>
                   </span>
                 </div>
-
-                <p className="text-sm text-[var(--kb-text)] leading-relaxed">{group.reason}</p>
 
                 {/* Horizontal oldest -> newest thumbnail strip */}
                 <div className="flex gap-3 overflow-x-auto pb-1">
@@ -97,12 +108,12 @@ export function FieldHealthTimeline({
                       {pt.thumbnailDataUrl ? (
                         <img
                           src={pt.thumbnailDataUrl}
-                          alt={`${group.fieldName} snap on ${pt.dateISO.slice(0, 10)}`}
+                          alt={`${group.fieldName} ${pt.dateISO.slice(0, 10)}`}
                           className="w-full h-24 object-cover bg-[var(--kb-bg)]"
                         />
                       ) : (
                         <div className="w-full h-24 bg-[var(--kb-bg)] flex items-center justify-center text-xs text-[var(--kb-text-muted)]">
-                          No image
+                          —
                         </div>
                       )}
                       <figcaption className="p-2 space-y-0.5 text-xs">
@@ -111,10 +122,10 @@ export function FieldHealthTimeline({
                         </p>
                         <p className="text-[var(--kb-text-muted)] truncate">
                           {pt.score === null
-                            ? 'Unclear'
+                            ? t(language, 'trendUnsure')
                             : pt.healthy
-                              ? 'Healthy'
-                              : `${pt.severity} issue`}
+                              ? t(language, 'trendImproving')
+                              : pt.severity}
                         </p>
                       </figcaption>
                     </figure>
@@ -129,7 +140,7 @@ export function FieldHealthTimeline({
                       className="min-h-[48px] px-4 rounded-[6px] border border-[var(--kb-primary)] bg-[var(--kb-surface)] text-[var(--kb-primary)] text-sm font-bold inline-flex items-center gap-1.5 hover:bg-[var(--kb-info-bg)] transition-colors"
                     >
                       <Send className="w-4 h-4" />
-                      <span>Ask an officer about {group.fieldName}</span>
+                      <span>{t(language, 'askOfficerBtn')}</span>
                     </button>
                   </div>
                 )}

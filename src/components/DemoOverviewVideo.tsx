@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Film, Copy, Check, RefreshCw, Share2 } from 'lucide-react';
+import type { LanguageCode } from '../shared/types.ts';
+import { t } from '../i18n/translations.ts';
 
 export const GOOGLE_FLOW_DEMO_PROMPT =
   'Create a calm, practical 45-second overview video (16:9, 720p) of "Kisan Mitra" featuring the warm farm advisor "Avni". ' +
@@ -12,7 +14,11 @@ export const GOOGLE_FLOW_DEMO_PROMPT =
 
 const DEMO_VIDEO_URL = '/demo-video/overview.mp4';
 
-export function DemoOverviewVideo() {
+interface DemoOverviewVideoProps {
+  language?: LanguageCode;
+}
+
+export function DemoOverviewVideo({ language = 'en' }: DemoOverviewVideoProps) {
   const [videoMissing, setVideoMissing] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
@@ -45,11 +51,11 @@ export function DemoOverviewVideo() {
   };
 
   return (
-    <section className="kb-card p-4 sm:p-5 space-y-3 text-left border-l-4 border-l-[var(--kb-primary)]">
+    <section className="kb-card p-4 sm:p-5 space-y-3 text-start border-l-4 border-l-[var(--kb-primary)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Film className="w-5 h-5 text-[var(--kb-primary)] shrink-0" />
-          <h2 className="text-xl text-[var(--kb-text)]">App overview video (Demo)</h2>
+          <h2 className="text-xl text-[var(--kb-text)]">{t(language, 'demoOverviewTitle')}</h2>
         </div>
         <button
           type="button"
@@ -57,7 +63,7 @@ export function DemoOverviewVideo() {
           className="min-h-[48px] px-3 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-[var(--kb-text)] text-sm font-semibold inline-flex items-center gap-1.5"
         >
           {copiedLink ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
-          <span>{copiedLink ? 'Link copied' : 'Copy /demo link'}</span>
+          <span>{copiedLink ? t(language, 'demoOverviewLinkCopied') : t(language, 'demoOverviewCopyLink')}</span>
         </button>
       </div>
 
@@ -75,25 +81,21 @@ export function DemoOverviewVideo() {
             />
           </div>
           <p className="text-sm text-[var(--kb-text-muted)]">
-            Quick walkthrough of Avni, Crop Check, Live Daily Snap, streaks, field health timelines, officer alerts, spray safety checks, and Avni Device.
+            {t(language, 'demoOverviewSub')}
           </p>
         </div>
       ) : (
         <div className="bg-[var(--kb-bg)] border border-[var(--kb-border)] rounded-[6px] p-4 space-y-3">
           <div className="space-y-1">
             <p className="text-base font-bold text-[var(--kb-text)]">
-              Add your Google Flow overview video to show it here
+              {t(language, 'demoOverviewMissingTitle')}
             </p>
             <p className="text-sm text-[var(--kb-text-muted)]">
-              Generate the video in Google Flow using the prompt below, export as 720p MP4 (to keep disk usage well under 250 MB), and save it at{' '}
-              <code className="font-mono text-xs bg-[var(--kb-surface)] border border-[var(--kb-border)] px-1.5 py-0.5 rounded-[4px] text-[var(--kb-text)]">
-                public/demo/overview.mp4
-              </code>
-              .
+              {t(language, 'demoOverviewMissingDesc')}
             </p>
           </div>
 
-          <div className="bg-[var(--kb-surface)] border border-[var(--kb-border)] rounded-[6px] p-3 text-sm text-[var(--kb-text)] leading-relaxed">
+          <div className="bg-[var(--kb-surface)] border border-[var(--kb-border)] rounded-[6px] p-3 text-sm text-[var(--kb-text)] leading-relaxed" dir="ltr">
             {GOOGLE_FLOW_DEMO_PROMPT}
           </div>
 
@@ -104,7 +106,7 @@ export function DemoOverviewVideo() {
               className="min-h-[48px] px-4 rounded-[6px] bg-[var(--kb-primary)] text-[var(--kb-primary-ink)] text-sm font-bold inline-flex items-center gap-2"
             >
               {copiedPrompt ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-              <span>{copiedPrompt ? 'Prompt copied' : 'Copy Google Flow prompt'}</span>
+              <span>{copiedPrompt ? t(language, 'demoOverviewPromptCopied') : t(language, 'demoOverviewCopyPrompt')}</span>
             </button>
             <button
               type="button"
@@ -112,7 +114,7 @@ export function DemoOverviewVideo() {
               className="min-h-[48px] px-4 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-surface)] text-[var(--kb-text)] text-sm font-semibold inline-flex items-center gap-2"
             >
               <RefreshCw className="w-4 h-4" />
-              <span>Check for video</span>
+              <span>{t(language, 'demoOverviewCheckBtn')}</span>
             </button>
           </div>
         </div>

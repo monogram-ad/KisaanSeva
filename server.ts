@@ -833,7 +833,7 @@ app.post('/api/ai/transcribe', async (req: Request, res: Response) => {
             language,
             addressTerm,
             replyCount: 0,
-            taskContext: `Extract values ONLY for the allowed form fields clearly stated in the transcript. NEVER extract any PIN number or consent. Store canonical values (e.g. crop names in English slug lowercase like wheat, rice, tomato; landUnit as acre/hectare/bigha; season as Rabi/Kharif/Zaid). If the farmer mentions "bigha" without specifying which local bigha, put a short polite question in clarificationNeeded asking which local bigha in ${language}. Return strict JSON.`,
+            taskContext: `Extract values ONLY for the allowed form fields clearly stated in the transcript. NEVER extract any PIN number or consent. Store canonical values (e.g. crop names in English slug lowercase like wheat, rice, tomato; landUnit as acre/hectare/bigha; season as Rabi/Kharif/Zaid). If the farmer mentions "bigha" without specifying which local bigha, put a short polite question in clarificationNeeded asking which local bigha strictly in ${getLanguageMeta(language).promptDescription}. Return strict JSON.`,
           }),
           response_format: {
             type: 'text',
@@ -1172,10 +1172,11 @@ app.post('/api/ai/chat', async (req: Request, res: Response) => {
         addressTerm,
         replyCount,
         taskContext: `You can answer farming, weather, diary, and app-help questions concisely (2 to 3 short spoken sentences, under 700 characters). Never invent pesticide brands, doses, yields, or prices.
-Begin your text reply with EXACTLY one intent tag chosen from: [INTENT:greet], [INTENT:explain], [INTENT:ask], [INTENT:happy], [INTENT:concerned], [INTENT:alert], [INTENT:goodbye] — followed by a space and your spoken reply in ${replyLanguage}.
+CRITICAL OUTPUT LANGUAGE: Write your ENTIRE spoken reply strictly in ${getLanguageMeta(replyLanguage).promptDescription}. Do NOT answer in English unless the selected language is English.
+Begin your text reply with EXACTLY one intent tag chosen from: [INTENT:greet], [INTENT:explain], [INTENT:ask], [INTENT:happy], [INTENT:concerned], [INTENT:alert], [INTENT:goodbye] — followed by a space and your spoken reply in ${getLanguageMeta(replyLanguage).promptDescription}.
 When the farmer asks you to operate the app (open a tab, go back, scroll, change language, switch light/dark theme, mute/unmute, change speech speed, change preferred address term, fill a non-PIN form field, open camera or upload, replay last answer, read/dismiss notifications, search diary, submit a form, logout, or undo), call the matching function from the provided fixed list.
 Only call change_language if the farmer explicitly asked to permanently change/save their language.
-When filling form fields, pass canonical English slug values (e.g. wheat, tomato, Rabi, acre) and confirm them in the farmer's language (${replyLanguage}).
+When filling form fields, pass canonical English slug values (e.g. wheat, tomato, Rabi, acre) and confirm them in the farmer's language (${getLanguageMeta(replyLanguage).promptDescription}).
 NEVER call functions for /localGovt, officer console, PIN fields, consent toggles, or safety rule changes.`,
       }),
       tools: APP_ACTION_TOOLS,
@@ -1397,7 +1398,7 @@ STRICT RULES:
 - If unsure or confidence is low, clearly say you are unsure in spokenSummary and ask for a closer daylight shot or refer to KVK / Kisan Call Centre ${KISAN_CALL_CENTRE}. Do NOT guess a definite disease.
 - NEVER invent pesticide brand names, chemical names, or doses anywhere in visibleSigns, possibleCauses, or spokenSummary. Treatment advice will come strictly from the checked remedy table.
 - diseaseKey must be a short lowercase snake_case key matching common entries when relevant (e.g., early_blight, late_blight, leaf_curl, yellow_rust, powdery_mildew, blast, bacterial_leaf_blight, brown_spot, pink_bollworm_or_leaf_damage, healthy, unknown).
-- Return spokenSummary in the farmer's chosen language (${language}), short and warm.`,
+- CRITICAL OUTPUT LANGUAGE: Write ALL user-facing fields (notLeafReason, identifiedCrop, likelyDisease, visibleSigns, possibleCauses, and spokenSummary) strictly in ${getLanguageMeta(language).promptDescription}. Do NOT write them in English unless the selected language is English. Keep ONLY detectedCropKey and diseaseKey as lowercase English slugs.`,
       }),
       response_format: {
         type: 'text',
@@ -1732,7 +1733,7 @@ STRICT RULES:
 - Provide identifiedCrop, detectedCropKey (tomato/potato/wheat/rice/cotton/other), healthy, likelyDisease, diseaseKey, confidence (low/medium/high), severity (mild/moderate/severe/unknown).
 - If unsure or confidence is low, clearly say so in spokenSummary and ask for a closer daylight shot.
 - NEVER invent pesticide brand names, chemical names, or doses. Remedies come only from the checked remedy table.
-- Keep spokenSummary warm and concise in ${language}.`,
+- CRITICAL OUTPUT LANGUAGE: Write ALL user-facing fields (notLeafReason, identifiedCrop, likelyDisease, visibleSigns, possibleCauses, and spokenSummary) strictly in ${getLanguageMeta(language).promptDescription}. Do NOT write them in English unless the selected language is English. Keep ONLY detectedCropKey and diseaseKey as lowercase English slugs.`,
       }),
       response_format: {
         type: 'text',
@@ -1982,7 +1983,7 @@ STRICT RULES:
 - Clearly state these are ESTIMATES only.
 - NEVER invent rupee prices, market profits, or guaranteed quintal/acre yields.
 - Give practical rotation-aware reasons, water need (low/medium/high), main risks, and a rough growing duration note.
-- Write text fields in ${d.language}.`,
+- CRITICAL OUTPUT LANGUAGE: Write ALL user-facing text fields (cropName, reason, mainRisks, durationNote, spokenSummary, and disclaimer) strictly in ${getLanguageMeta(d.language).promptDescription}. Do NOT write them in English unless the selected language is English. Keep ONLY waterNeed as low/medium/high.`,
       }),
       response_format: {
         type: 'text',
@@ -2150,7 +2151,8 @@ app.post('/api/ai/diary-qa', async (req: Request, res: Response) => {
         replyCount,
         taskContext: `Answer the farmer's question STRICTLY using ONLY the Diary History provided above.
 - Always mention the exact date(s) from the diary when citing an entry.
-- If the answer is NOT in the diary history, honestly say it is not recorded in their diary. Do NOT invent past advice.`,
+- If the answer is NOT in the diary history, honestly say it is not recorded in their diary. Do NOT invent past advice.
+- CRITICAL OUTPUT LANGUAGE: Write the entire answer strictly in ${getLanguageMeta(language).promptDescription}. Do NOT answer in English unless the selected language is English.`,
       }),
       response_format: {
         type: 'text',

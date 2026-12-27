@@ -95,10 +95,12 @@ export function SettingsDrawer({
         <div className="space-y-2.5 border-t border-[var(--kb-border)] pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="block text-base font-bold text-[var(--kb-text)]">
-              Daily Snap streak interval
+              {t(language, 'streakIntervalTitle')}
             </label>
             <span className="text-sm font-semibold text-[var(--kb-text-muted)] tabular-nums">
-              Current: {streakCount} · Best: {longestStreak}
+              {t(language, 'streakCurrent')
+                .replace('{count}', String(streakCount))
+                .replace('{best}', String(longestStreak))}
             </span>
           </div>
           <div className="grid grid-cols-3 gap-2">
@@ -113,7 +115,9 @@ export function SettingsDrawer({
                     : 'bg-[var(--kb-bg)] text-[var(--kb-text)] border-[var(--kb-border)]'
                 }`}
               >
-                Every {days} {days === 1 ? 'day' : 'days'}
+                {t(language, 'streakEveryDays')
+                  .replace('{days}', String(days))
+                  .replace('{unit}', days === 1 ? t(language, 'dayOne') : t(language, 'dayMany'))}
               </button>
             ))}
           </div>
@@ -130,13 +134,13 @@ export function SettingsDrawer({
                   }`}
                 >
                   <Star className="w-3.5 h-3.5" />
-                  <span>{m} check-ins</span>
+                  <span>{t(language, 'streakCheckIns').replace('{n}', String(m))}</span>
                 </span>
               );
             })}
           </div>
           <p className="text-xs text-[var(--kb-text-muted)]">
-            One credit per interval using server time. Streaks never affect urgent alerts or help.
+            {t(language, 'streakNote')}
           </p>
         </div>
 
@@ -145,12 +149,14 @@ export function SettingsDrawer({
           <div className="min-w-0">
             <p className="text-base font-bold text-[var(--kb-text)] flex items-center gap-1.5">
               <Palette className="w-4 h-4 text-[var(--kb-primary)] shrink-0" />
-              <span>Enhanced Bahi Theme</span>
+              <span>{t(language, 'enhancedThemeTitle')}</span>
             </p>
             <p className="text-xs text-[var(--kb-text-muted)]">
               {enhancedThemeUnlocked
-                ? 'Permanently unlocked! Works in both Light and Dark modes.'
-                : `Unlocks permanently at ${ENHANCED_THEME_UNLOCK_STREAK} check-ins (${Math.max(0, ENHANCED_THEME_UNLOCK_STREAK - Math.max(streakCount, longestStreak))} to go).`}
+                ? t(language, 'enhancedThemeUnlocked')
+                : t(language, 'enhancedThemeLocked')
+                    .replace('{n}', String(ENHANCED_THEME_UNLOCK_STREAK))
+                    .replace('{left}', String(Math.max(0, ENHANCED_THEME_UNLOCK_STREAK - Math.max(streakCount, longestStreak))))}
             </p>
           </div>
           <button
@@ -163,7 +169,11 @@ export function SettingsDrawer({
                 : 'bg-[var(--kb-surface)] text-[var(--kb-text)] border-[var(--kb-border)]'
             }`}
           >
-            {enhancedThemeUnlocked ? (enhancedThemeEnabled ? 'On' : 'Off') : 'Locked'}
+            {enhancedThemeUnlocked
+              ? enhancedThemeEnabled
+                ? t(language, 'themeOn')
+                : t(language, 'themeOff')
+              : t(language, 'themeLocked')}
           </button>
         </div>
 
@@ -199,14 +209,14 @@ export function SettingsDrawer({
         {/* Speech speed */}
         <div className="space-y-2">
           <label className="block text-base font-bold text-[var(--kb-text)]">
-            Speech speed
+            {t(language, 'speechSpeedTitle')}
           </label>
           <div className="grid grid-cols-3 gap-2">
             {(
               [
-                { id: 'slow', label: 'Slow' },
-                { id: 'normal', label: 'Normal' },
-                { id: 'fast', label: 'Fast' },
+                { id: 'slow', label: t(language, 'speedSlow') },
+                { id: 'normal', label: t(language, 'speedNormal') },
+                { id: 'fast', label: t(language, 'speedFast') },
               ] as const
             ).map((opt) => (
               <button
@@ -261,13 +271,13 @@ export function SettingsDrawer({
           <div>
             <p className="text-base font-bold text-[var(--kb-text)]">{t(language, 'consentToggleLabel')}</p>
             <p className="text-sm text-[var(--kb-text-muted)] mt-0.5">
-              Share name, phone, confirmed location, and loss data with agriculture officers when loss is serious.
+              {t(language, 'consentDesc')}
             </p>
           </div>
         </label>
 
         {/* Avni Device (ESP32 small text screen) */}
-        <DeviceLinkPanel isOnline={isOnline} isDemo={profile.isDemo} />
+        <DeviceLinkPanel language={language} isOnline={isOnline} isDemo={profile.isDemo} />
 
         {/* Sound & Sync */}
         <div className="flex flex-wrap gap-2">

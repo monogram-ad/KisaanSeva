@@ -388,18 +388,8 @@ export function resolveTurnLanguage(
       shouldPersistLanguage: detection.detectedLanguage !== savedLanguage,
     };
   }
-  if (
-    detection.detectedLanguage !== 'unknown' &&
-    detection.confidence !== 'low' &&
-    detection.isFullSentenceOtherLang &&
-    detection.detectedLanguage !== savedLanguage
-  ) {
-    return {
-      replyLanguage: detection.detectedLanguage,
-      temporarySwitch: true,
-      shouldPersistLanguage: false,
-    };
-  }
+  // Always honor the language explicitly selected by the farmer in Settings
+  // so generated responses never silently flip back to English.
   return {
     replyLanguage: savedLanguage,
     temporarySwitch: false,

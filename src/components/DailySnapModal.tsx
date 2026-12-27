@@ -596,9 +596,9 @@ export function DailySnapModal({
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[var(--kb-border)] pb-3">
           <div>
-            <h2 className="text-2xl text-[var(--kb-primary)] leading-tight">Live Daily Snap</h2>
+            <h2 className="text-2xl text-[var(--kb-primary)] leading-tight">{t(language, 'snapTitle')}</h2>
             <p className="text-sm text-[var(--kb-text-muted)] mt-0.5">
-              Live camera only ({DAILY_SNAP_MIN_SECONDS}–{DAILY_SNAP_MAX_SECONDS}s) · Video deleted right after check
+              {t(language, 'snapNoGalleryNote')}
             </p>
           </div>
           <button
@@ -639,7 +639,7 @@ export function DailySnapModal({
         {!isOnline && (
           <div className="kb-slip-action p-3.5 flex items-center gap-2 text-sm font-bold text-[var(--kb-text)]">
             <WifiOff className="w-4 h-4 text-[var(--kb-accent)] shrink-0" />
-            <span>Offline — Daily Snap analysis needs internet. You can still retry once connected.</span>
+            <span>{t(language, 'offlineReply')}</span>
           </div>
         )}
 
@@ -647,7 +647,7 @@ export function DailySnapModal({
         {phase !== 'done' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-sm font-bold text-[var(--kb-text)] mb-1">Crop</label>
+              <label className="block text-sm font-bold text-[var(--kb-text)] mb-1">{t(language, 'pickCrop')}</label>
               <select
                 value={crop}
                 disabled={phase === 'recording' || phase === 'processing'}
@@ -660,14 +660,14 @@ export function DailySnapModal({
               </select>
             </div>
             <div>
-              <label className="block text-sm font-bold text-[var(--kb-text)] mb-1">Field / plot</label>
+              <label className="block text-sm font-bold text-[var(--kb-text)] mb-1">{t(language, 'fieldLabel')}</label>
               <input
                 type="text"
                 value={fieldName}
                 disabled={phase === 'recording' || phase === 'processing'}
                 onChange={(e) => setFieldName(e.target.value)}
                 maxLength={80}
-                placeholder="e.g., North plot"
+                placeholder={t(language, 'fieldPlaceholder')}
                 className="w-full min-h-[48px] px-3 rounded-[6px] border border-[var(--kb-border)] text-base"
               />
             </div>
@@ -763,7 +763,7 @@ export function DailySnapModal({
                 className="w-full min-h-[54px] rounded-[6px] bg-[var(--kb-primary)] hover:bg-[var(--kb-primary-hover)] text-[var(--kb-primary-ink)] text-base font-bold flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 <Video className="w-5 h-5" />
-                <span>Start {DAILY_SNAP_MIN_SECONDS}–{DAILY_SNAP_MAX_SECONDS}s live snap</span>
+                <span>{t(language, 'snapStartRec')}</span>
               </button>
             ) : (
               <button
@@ -773,11 +773,7 @@ export function DailySnapModal({
                 className="w-full min-h-[54px] rounded-[6px] bg-[var(--kb-accent)] hover:bg-[var(--kb-accent-hover)] text-[var(--kb-accent-ink)] text-base font-bold flex items-center justify-center gap-2 disabled:opacity-55"
               >
                 <CheckCircle2 className="w-5 h-5" />
-                <span>
-                  {elapsedSec < DAILY_SNAP_MIN_SECONDS
-                    ? `Keep recording (${Math.ceil(DAILY_SNAP_MIN_SECONDS - elapsedSec)}s more)`
-                    : `Stop & analyze (${elapsedSec.toFixed(1)}s)`}
-                </span>
+                <span>{t(language, 'snapStopRec')}</span>
               </button>
             )}
           </div>
@@ -821,7 +817,7 @@ export function DailySnapModal({
                 className="min-h-[48px] px-4 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-surface)] text-[var(--kb-text)] text-sm font-bold inline-flex items-center gap-1.5"
               >
                 <Camera className="w-4 h-4" />
-                <span>Record again</span>
+                <span>{t(language, 'snapRetake')}</span>
               </button>
             </div>
           </div>
@@ -901,9 +897,10 @@ export function DailySnapModal({
 
             {!resultAnalysis.healthy && (
               <SpraySafetyCard
+                language={language}
                 weatherSnapshot={weatherSnapshot ?? null}
                 onRefreshWeather={onRefreshWeather}
-                title="Before any spray advice"
+                title={t(language, 'sprayCheckTitle')}
               />
             )}
 

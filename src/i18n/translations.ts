@@ -1,5 +1,7 @@
 import type { LanguageCode } from '../shared/types.ts';
 import { SUPPORTED_LANGUAGES } from '../shared/languages.ts';
+import { SUBMENU_STRINGS } from './submenuStrings.ts';
+import { CORE_SUBMENU_PATCHES } from './coreMissingTranslations.ts';
 
 export interface LanguageOption {
   code: LanguageCode;
@@ -760,6 +762,24 @@ const DICTIONARIES: Record<LanguageCode, TranslationDict> = {
   bgc,
 };
 
+const DEVANAGARI_FALLBACK_LANGS = new Set<LanguageCode>(['mai', 'bho', 'bgc']);
+
 export function t(lang: LanguageCode, key: string): string {
-  return DICTIONARIES[lang]?.[key] ?? DICTIONARIES.en[key] ?? key;
+  const own =
+    SUBMENU_STRINGS[lang]?.[key] ??
+    CORE_SUBMENU_PATCHES[lang]?.[key] ??
+    DICTIONARIES[lang]?.[key];
+  if (own !== undefined && !(own === DICTIONARIES.en[key] && lang !== 'en')) {
+    return own;
+  }
+  if (DEVANAGARI_FALLBACK_LANGS.has(lang)) {
+    return (
+      SUBMENU_STRINGS.hi?.[key] ??
+      CORE_SUBMENU_PATCHES.hi?.[key] ??
+      DICTIONARIES.hi?.[key] ??
+      DICTIONARIES.en[key] ??
+      key
+    );
+  }
+  return own ?? DICTIONARIES.en[key] ?? key;
 }

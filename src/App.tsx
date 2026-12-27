@@ -459,8 +459,8 @@ function FarmerApp() {
 
   // Isolated Demo Mode helpers (NEVER touch Firestore or real farm records)
   const applyDemoBundle = useCallback(
-    (speakMessage?: string) => {
-      const bundle = createDemoBundle(language);
+    (targetLang: LanguageCode, speakMessage?: string) => {
+      const bundle = createDemoBundle(targetLang);
       setProfile(bundle.profile);
       setCropChecks(bundle.cropChecks);
       setDailySnaps(bundle.dailySnaps);
@@ -477,9 +477,10 @@ function FarmerApp() {
       if (speakMessage) {
         setLastActionNote(speakMessage);
         setLastReplyText(speakMessage);
+        setLastReplyLanguage(targetLang);
       }
     },
-    [language]
+    []
   );
 
   const handleEnterDemo = useCallback(() => {
@@ -487,20 +488,20 @@ function FarmerApp() {
     if (typeof window !== 'undefined' && !isDemoPathname()) {
       window.history.pushState({}, '', '/demo');
     }
-    applyDemoBundle('Demo mode active with clearly labelled fictional data. No real records will be touched.');
+    applyDemoBundle(language, t(language, 'demoWelcome'));
     navigateTab('home', false);
-  }, [applyDemoBundle, navigateTab]);
+  }, [applyDemoBundle, language, navigateTab]);
 
   // Auto-open isolated Demo Mode when visiting /demo directly, and handle Back/Forward
   useEffect(() => {
     if (isDemoPathname() && !demoActiveRef.current) {
       demoActiveRef.current = true;
-      applyDemoBundle('Demo mode active with clearly labelled fictional data. No real records will be touched.');
+      applyDemoBundle(language, t(language, 'demoWelcome'));
     }
     const onPopState = () => {
       if (isDemoPathname() && !demoActiveRef.current) {
         demoActiveRef.current = true;
-        applyDemoBundle('Demo mode active with clearly labelled fictional data. No real records will be touched.');
+        applyDemoBundle(language, t(language, 'demoWelcome'));
       } else if (!isDemoPathname() && demoActiveRef.current) {
         demoActiveRef.current = false;
         stopSpeaking();
@@ -515,8 +516,8 @@ function FarmerApp() {
   const handleResetDemo = useCallback(() => {
     if (!profile?.isDemo) return;
     demoActiveRef.current = true;
-    applyDemoBundle('Demo data reset to fictional sample records. No real farm records were touched.');
-  }, [profile?.isDemo, applyDemoBundle]);
+    applyDemoBundle(language, t(language, 'demoResetMsg'));
+  }, [profile?.isDemo, applyDemoBundle, language]);
 
   const handleExitDemo = useCallback(() => {
     if (!profile?.isDemo) return;
@@ -716,24 +717,57 @@ function FarmerApp() {
     }
   }, [profile, isOnline]);
 
-  // Update language preference
+  // Update language preference AND immediately refresh displayed Demo / reply text in the new language
   const handleSelectLanguage = useCallback(
     async (lang: LanguageCode) => {
       setLanguage(lang);
+      setLastReplyLanguage(lang);
+      setSpeechNotice('');
+      setLastActionNote('');
       localStorage.setItem(LANG_STORAGE_KEY, lang);
-      if (profile && isOnline && !profile.isDemo) {
+
+      if (profile?.isDemo) {
+        applyDemoBundle(lang, t(lang, 'demoWelcome'));
+        return;
+      }
+
+      if (profile && isOnline) {
         setProfile((prev) => (prev ? { ...prev, language: lang } : prev));
-        try {
-          await updateDoc(doc(db, 'farmers', profile.uid), {
-            language: lang,
-            updatedAt: new Date().toISOString(),
-          });
-        } catch {
-          // non-fatal
+        updateDoc(doc(db, 'farmers', profile.uid), {
+          language: lang,
+          updatedAt: new Date().toISOString(),
+        }).catch(() => {});
+      }
+
+      // Immediately update or translate the currently displayed reply slip so old-language text doesn't linger
+      const prevReply = lastReplyText.trim();
+      if (!prevReply) {
+        setLastReplyText(t(lang, 'homeWelcome'));
+        return;
+      }
+      if (!isOnline || !auth.currentUser) {
+        setLastReplyText(t(lang, 'homeWelcome'));
+        return;
+      }
+      try {
+        const resp = await aiFetch('/api/ai/translate', {
+          method: 'POST',
+          body: JSON.stringify({ text: prevReply, targetLanguage: lang }),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as { translatedText?: string };
+          if (data.translatedText) {
+            setLastReplyText(data.translatedText);
+            setLastReplyLanguage(lang);
+            return;
+          }
         }
+        setLastReplyText(t(lang, 'homeWelcome'));
+      } catch {
+        setLastReplyText(t(lang, 'homeWelcome'));
       }
     },
-    [profile, isOnline]
+    [profile, isOnline, applyDemoBundle, lastReplyText]
   );
 
   const handleChangeSpeechSpeed = useCallback((nextSpeed: SpeechSpeed) => {
@@ -1044,15 +1078,14 @@ function FarmerApp() {
       if (!profile.isDemo && !weatherSnapshot) refreshWeatherSnapshot();
     }
 
-    // Demo Mode: respond locally with clearly labelled fictional guidance (no unauthenticated AI call)
+    // Demo Mode: respond locally with clearly labelled fictional guidance in selected language
     if (profile.isDemo) {
       const mentionsSpray = textMentionsSprayAdvice(text);
-      const demoMsg = mentionsSpray
-        ? '[DEMO] Before any spray, check the rain and wind safety card below. In our fictional Khanna forecast, 65% rain and 24 km/h wind are expected today, so hold off and wear full protective gear.'
-        : '[DEMO] This is fictional Demo Mode. You can inspect the sample leaf in Crop Check, review per-field timelines, test Ask an Officer, or reset Demo Mode anytime without touching real records.';
+      const demoMsg = mentionsSpray ? t(language, 'demoReplySpray') : t(language, 'demoReplyGeneral');
       setLastReplyText(demoMsg);
+      setLastReplyLanguage(language);
       setAvatarState(mentionsSpray ? 'concerned' : 'happy');
-      handleSpeak(demoMsg);
+      handleSpeak(demoMsg, language);
       return;
     }
 
@@ -1091,7 +1124,8 @@ function FarmerApp() {
       }
 
       if (!resp.ok) {
-        setLastReplyText(data.error || 'I could not answer right now. Please retry.');
+        setLastReplyText(data.error || t(language, 'couldNotAnswer'));
+        setLastReplyLanguage(language);
         setAvatarState('concerned');
         return;
       }
@@ -1116,7 +1150,7 @@ function FarmerApp() {
 
       const spokenText = performedMessages.length > 0
         ? data.reply || performedMessages.join(' ')
-        : data.reply || 'Done.';
+        : data.reply || t(replyLang, 'doneText');
 
       if (performedMessages.length > 0) {
         setLastActionNote(performedMessages.join(' '));
@@ -1151,7 +1185,8 @@ function FarmerApp() {
         });
       }
     } catch {
-      setLastReplyText('You appear offline. Your diary stays readable offline; please retry when connected.');
+      setLastReplyText(t(language, 'offlineReply'));
+      setLastReplyLanguage(language);
       setAvatarState('concerned');
     } finally {
       setChatBusy(false);
@@ -1343,7 +1378,7 @@ function FarmerApp() {
                 <span className="tabular-nums">{pendingSyncCount}</span>
               </button>
             )}
-            <ThemeToggle theme={theme} onToggle={toggleTheme} />
+            <ThemeToggle language={language} theme={theme} onToggle={toggleTheme} />
             {profile && (
               <button
                 type="button"
@@ -1361,9 +1396,9 @@ function FarmerApp() {
       {/* Clearly labelled persistent DEMO MODE banner with one-tap reset */}
       {profile?.isDemo && (
         <div className="bg-[var(--kb-warn-bg)] border-b-2 border-[var(--kb-accent)] px-4 py-2.5">
-          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-left">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-start">
             <p className="text-sm font-bold text-[var(--kb-text)]">
-              DEMO MODE — Clearly labelled fictional data (sample leaf, 7-day streak, field timeline &amp; demo officer alert). Real records are untouched.
+              {t(language, 'demoBanner')}
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -1372,14 +1407,14 @@ function FarmerApp() {
                 className="min-h-[40px] px-3 rounded-[6px] border border-[var(--kb-accent)] bg-[var(--kb-surface)] text-[var(--kb-text)] text-xs font-bold inline-flex items-center gap-1"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset demo</span>
+                <span>{t(language, 'resetDemo')}</span>
               </button>
               <button
                 type="button"
                 onClick={handleExitDemo}
                 className="min-h-[40px] px-3 rounded-[6px] bg-[var(--kb-primary)] text-[var(--kb-primary-ink)] text-xs font-bold"
               >
-                Exit demo
+                {t(language, 'exitDemo')}
               </button>
             </div>
           </div>
@@ -1479,7 +1514,7 @@ function FarmerApp() {
                     </div>
 
                     {/* Overview video card on /demo alongside all existing Demo Mode features */}
-                    {profile.isDemo && <DemoOverviewVideo />}
+                    {profile.isDemo && <DemoOverviewVideo language={language} />}
 
                     {/* MOST PROMINENT ACTION 1: Voice / Mic command & farming question bar */}
                     <VoiceBar
@@ -1510,17 +1545,18 @@ function FarmerApp() {
                     {sprayCheckVisible && (
                       <div className="space-y-1.5">
                         <SpraySafetyCard
+                          language={language}
                           weatherSnapshot={weatherSnapshot}
                           loading={weatherLoading}
                           onRefreshWeather={profile.isDemo ? undefined : refreshWeatherSnapshot}
-                          title="Before spraying — live forecast & gear check"
+                          title={t(language, 'sprayCheckTitle')}
                         />
                         <button
                           type="button"
                           onClick={() => setSprayCheckVisible(false)}
                           className="text-xs font-semibold text-[var(--kb-text-muted)] underline"
                         >
-                          Hide spray check
+                          {t(language, 'hideSprayCheck')}
                         </button>
                       </div>
                     )}
@@ -1554,9 +1590,11 @@ function FarmerApp() {
                           <Video className="w-5 h-5" />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-lg font-bold text-[var(--kb-text)]">Live Daily Snap</div>
+                          <div className="text-lg font-bold text-[var(--kb-text)]">{t(language, 'liveDailySnap')}</div>
                           <div className="text-sm text-[var(--kb-text-muted)] tabular-nums">
-                            5–10s live camera · Streak: {profile.streakCount ?? 0} (every {normalizeStreakInterval(profile.streakIntervalDays ?? 1)}d)
+                            {t(language, 'liveDailySnapSub')
+                              .replace('{count}', String(profile.streakCount ?? 0))
+                              .replace('{days}', String(normalizeStreakInterval(profile.streakIntervalDays ?? 1)))}
                           </div>
                         </div>
                       </div>
@@ -1609,9 +1647,9 @@ function FarmerApp() {
                         <div className="flex items-center gap-3.5 min-w-0">
                           <Send className="w-6 h-6 text-[var(--kb-primary)] shrink-0" />
                           <div className="min-w-0">
-                            <div className="text-lg font-bold text-[var(--kb-text)]">Ask an officer</div>
+                            <div className="text-lg font-bold text-[var(--kb-text)]">{t(language, 'askOfficerBtn')}</div>
                             <div className="text-sm text-[var(--kb-text-muted)]">
-                              Share a photo &amp; history only after your consent; get reply notifications.
+                              {t(language, 'askOfficerDesc')}
                             </div>
                           </div>
                         </div>
@@ -2015,6 +2053,7 @@ function FarmerApp() {
       {/* Ask an Officer Modal (explicit consent required before sharing photo/history) */}
       {profile && (
         <AskOfficerModal
+          language={language}
           open={askOfficerOpen}
           onClose={() => setAskOfficerOpen(false)}
           profile={profile}

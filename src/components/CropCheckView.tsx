@@ -687,9 +687,10 @@ export function CropCheckView({
           {/* Weather rain/wind check + protective-gear reminders BEFORE spray/remedy advice */}
           {!analysis.healthy && (
             <SpraySafetyCard
+              language={language}
               weatherSnapshot={weatherSnapshot}
               onRefreshWeather={onRefreshWeather}
-              title="Before any spray advice"
+              title={t(language, 'sprayCheckTitle')}
             />
           )}
 
@@ -800,6 +801,7 @@ export function CropCheckView({
 
       {/* Per-field health timeline from snaps */}
       <FieldHealthTimeline
+        language={language}
         dailySnaps={dailySnaps}
         cropChecks={previousChecks}
         onStartDailySnap={onOpenDailySnap}

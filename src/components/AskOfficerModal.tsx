@@ -11,11 +11,14 @@ import type {
   CropCheckRecord,
   DailySnapRecord,
   FarmerProfile,
+  LanguageCode,
   OfficerRequest,
   OfficerRequestHistoryItem,
 } from '../shared/types.ts';
+import { t } from '../i18n/translations.ts';
 
 interface AskOfficerModalProps {
+  language?: LanguageCode;
   open: boolean;
   onClose: () => void;
   profile: FarmerProfile;
@@ -32,6 +35,7 @@ interface AskOfficerModalProps {
 const CROP_CHOICES = ['tomato', 'potato', 'wheat', 'rice', 'cotton', 'other'];
 
 export function AskOfficerModal({
+  language = 'en',
   open,
   onClose,
   profile,
@@ -176,11 +180,11 @@ export function AskOfficerModal({
       onSubmitted(payload);
       onSpeak?.(
         profile.isDemo
-          ? 'Demo question saved locally. No real officer was contacted.'
-          : 'Your question has been sent to the agriculture officer. You will get a notification when they reply.'
+          ? t(language, 'officerDemoSaved')
+          : t(language, 'doneText')
       );
     } catch {
-      setErrorMsg('Could not send your question. Please check permissions and retry.');
+      setErrorMsg(t(language, 'couldNotAnswer'));
     } finally {
       setBusy(false);
     }
@@ -188,15 +192,15 @@ export function AskOfficerModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="kb-card w-full sm:max-w-lg rounded-b-none sm:rounded-[6px] p-5 space-y-4 max-h-[92vh] overflow-y-auto text-left">
+      <div className="kb-card w-full sm:max-w-lg rounded-b-none sm:rounded-[6px] p-5 space-y-4 max-h-[92vh] overflow-y-auto text-start">
         <div className="flex items-start justify-between gap-3 border-b border-[var(--kb-border)] pb-3">
           <div>
             <h2 className="text-2xl text-[var(--kb-primary)] leading-tight flex items-center gap-2">
               <ShieldCheck className="w-6 h-6 shrink-0" />
-              <span>Ask an officer</span>
+              <span>{t(language, 'askOfficerTitle')}</span>
             </h2>
             <p className="text-sm text-[var(--kb-text-muted)] mt-0.5">
-              Photo and history are shared ONLY if you explicitly consent below.
+              {t(language, 'askOfficerDescShort')}
             </p>
           </div>
           <button
@@ -205,13 +209,13 @@ export function AskOfficerModal({
             className="min-h-[48px] px-3 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-surface-alt)] text-[var(--kb-text)] text-sm font-semibold inline-flex items-center gap-1 shrink-0"
           >
             <X className="w-4 h-4" />
-            <span>Close</span>
+            <span>{t(language, 'close')}</span>
           </button>
         </div>
 
         {profile.isDemo && (
           <div className="kb-slip-action p-3 text-sm font-semibold text-[var(--kb-text)]">
-            DEMO MODE: This request stays only in your local demo session and will NOT be sent to a real officer.
+            {t(language, 'demoBanner')}
           </div>
         )}
 
@@ -219,26 +223,21 @@ export function AskOfficerModal({
           <div className="kb-slip-info bg-[var(--kb-ok-bg)] p-5 space-y-3">
             <p className="text-lg font-bold text-[var(--kb-ok)] flex items-center gap-2">
               <CheckCircle2 className="w-5 h-5 shrink-0" />
-              <span>{profile.isDemo ? 'Demo request recorded' : 'Sent to agriculture officer'}</span>
-            </p>
-            <p className="text-base text-[var(--kb-text)] leading-relaxed">
-              {profile.isDemo
-                ? 'You can see this demo question in Notifications. Resetting Demo Mode removes it without touching real records.'
-                : 'When the officer replies from /localGovt, you will receive a notification in this app.'}
+              <span>{profile.isDemo ? t(language, 'officerDemoSaved') : t(language, 'doneText')}</span>
             </p>
             <button
               type="button"
               onClick={onClose}
               className="w-full min-h-[48px] rounded-[6px] bg-[var(--kb-primary)] text-[var(--kb-primary-ink)] text-base font-bold"
             >
-              Done
+              {t(language, 'close')}
             </button>
           </div>
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-sm font-bold text-[var(--kb-text)] mb-1">Crop</label>
+                <label className="block text-sm font-bold text-[var(--kb-text)] mb-1">{t(language, 'officerCropLabel')}</label>
                 <select
                   value={crop}
                   onChange={(e) => setCrop(e.target.value)}
@@ -250,7 +249,7 @@ export function AskOfficerModal({
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-bold text-[var(--kb-text)] mb-1">Field / plot</label>
+                <label className="block text-sm font-bold text-[var(--kb-text)] mb-1">{t(language, 'officerFieldLabel')}</label>
                 <input
                   type="text"
                   value={fieldName}
@@ -263,14 +262,14 @@ export function AskOfficerModal({
 
             <div>
               <label className="block text-sm font-bold text-[var(--kb-text)] mb-1">
-                Your question for the officer
+                {t(language, 'officerQuestionLabel')}
               </label>
               <textarea
                 rows={3}
                 maxLength={1000}
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
-                placeholder="Describe what you see on the leaves and what help you need…"
+                placeholder={t(language, 'officerQuestionPlaceholder')}
                 className="w-full p-3 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-base text-[var(--kb-text)]"
               />
             </div>
@@ -286,12 +285,12 @@ export function AskOfficerModal({
                 />
                 <div className="space-y-2 flex-1 min-w-0">
                   <span className="block text-sm font-bold text-[var(--kb-text)]">
-                    Share this leaf photo with the officer
+                    {t(language, 'officerSharePhoto')}
                   </span>
                   {sharePhoto && (
                     <img
                       src={initialPhotoDataUrl}
-                      alt="Photo to share with officer"
+                      alt={t(language, 'officerSharePhoto')}
                       className="w-28 h-20 object-cover rounded-[6px] border border-[var(--kb-primary)]"
                     />
                   )}
@@ -309,10 +308,7 @@ export function AskOfficerModal({
               />
               <div className="text-sm">
                 <span className="block font-bold text-[var(--kb-text)]">
-                  Share recent crop/snap history ({matchingHistory.length} records)
-                </span>
-                <span className="text-[var(--kb-text-muted)]">
-                  Only dates, disease labels, and severity — no audio or private chats.
+                  {t(language, 'officerShareHistory')} ({matchingHistory.length})
                 </span>
               </div>
             </label>
@@ -326,7 +322,7 @@ export function AskOfficerModal({
                 className="w-6 h-6 mt-0.5 accent-[var(--kb-primary)] shrink-0"
               />
               <span className="text-sm font-bold text-[var(--kb-text)] leading-snug">
-                I give consent to share my name, phone, village, question{sharePhoto ? ', selected photo' : ''}{shareHistory ? ', and recent field history' : ''} with the local agriculture officer.
+                {t(language, 'officerConsentLabel')}
               </span>
             </label>
 
@@ -343,7 +339,7 @@ export function AskOfficerModal({
               className="w-full min-h-[52px] rounded-[6px] bg-[var(--kb-primary)] hover:bg-[var(--kb-primary-hover)] text-[var(--kb-primary-ink)] text-base font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
-              <span>{consentGiven ? 'Send question to officer' : 'Tap consent above to send'}</span>
+              <span>{t(language, 'officerSubmitBtn')}</span>
             </button>
           </div>
         )}

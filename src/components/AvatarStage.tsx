@@ -26,22 +26,22 @@ const IMMEDIATE_INTERRUPT_CLIPS = new Set<AvatarState>([
   'talk_2',
 ]);
 
-const STATE_LABELS: Record<AvatarState, string> = {
-  idle: 'Ready to help',
-  greet: 'Namaste',
-  listen: 'Listening…',
-  think: 'Thinking…',
-  talk_1: 'Speaking',
-  talk_2: 'Speaking',
-  ask: 'Checking details',
-  point_left: 'Look at highlighted field',
-  point_right: 'Look at highlighted field',
-  point_down: 'Look below',
-  look_photo: 'Checking leaf photo',
-  happy: 'Happy to help',
-  concerned: 'Here for you',
-  alert: 'Important alert',
-  bye: 'Take care',
+const STATE_LABEL_KEYS: Record<AvatarState, string> = {
+  idle: 'avatarReady',
+  greet: 'avatarGreet',
+  listen: 'avatarListening',
+  think: 'avatarThinking',
+  talk_1: 'avatarSpeaking',
+  talk_2: 'avatarSpeaking',
+  ask: 'avatarAsk',
+  point_left: 'avatarFieldLeft',
+  point_right: 'avatarFieldRight',
+  point_down: 'avatarLookBelow',
+  look_photo: 'avatarLookPhoto',
+  happy: 'avatarHappy',
+  concerned: 'avatarConcerned',
+  alert: 'avatarAlert',
+  bye: 'avatarBye',
 };
 
 interface AvatarStageProps {
@@ -542,7 +542,7 @@ export function AvatarStage({
         </div>
         <div className="shrink-0 h-[28px] bg-[var(--kb-surface)] border-t border-[var(--kb-border)] px-1.5 flex items-center justify-between gap-1">
           <span className="text-[11px] font-bold text-[var(--kb-text)] truncate">
-            {isSpeaking ? 'Speaking' : STATE_LABELS[currentDisplayedClip].split(' ')[0]}
+            {isSpeaking ? t(language, 'avatarSpeaking') : t(language, STATE_LABEL_KEYS[currentDisplayedClip])}
           </span>
           <Maximize2 className="w-3.5 h-3.5 text-[var(--kb-primary)] shrink-0" />
         </div>
@@ -589,10 +589,10 @@ export function AvatarStage({
               {currentDisplayedClip === 'point_down' && <ArrowDown className="w-4 h-4" />}
               <span>
                 {pointingDirection === 'left' && !isNarrowScreen
-                  ? 'Field on left'
+                  ? t(language, 'avatarFieldLeft')
                   : pointingDirection === 'right' && !isNarrowScreen
-                    ? 'Field on right'
-                    : 'Look below'}
+                    ? t(language, 'avatarFieldRight')
+                    : t(language, 'avatarLookBelow')}
               </span>
             </div>
           )}
@@ -617,10 +617,12 @@ export function AvatarStage({
 
         {/* Solid footer strip placed BELOW video so it never covers Avni's face or hands */}
         <div className="bg-[var(--kb-surface)] border-t border-[var(--kb-border)] px-3 py-2 flex items-center justify-between gap-2">
-          <div className="min-w-0 text-left">
-            <p className="text-sm font-bold text-[var(--kb-text)] leading-tight truncate">Avni</p>
+          <div className="min-w-0 text-start">
+            <p className="text-sm font-bold text-[var(--kb-text)] leading-tight truncate">
+              {t(language, 'agentName')}
+            </p>
             <p className="text-xs text-[var(--kb-text-muted)] leading-tight truncate">
-              {STATE_LABELS[currentDisplayedClip]}
+              {isSpeaking ? t(language, 'avatarSpeaking') : t(language, STATE_LABEL_KEYS[currentDisplayedClip])}
             </p>
           </div>
           <button

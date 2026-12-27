@@ -456,10 +456,11 @@ export function WeatherView({
 
           {/* Rain/Wind spray safety & PPE check */}
           <SpraySafetyCard
+            language={language}
             weatherSnapshot={snapshot}
             loading={loading}
             onRefreshWeather={profile.isDemo ? undefined : () => loadWeather(snapshot.location)}
-            title="Spray readiness check"
+            title={t(language, 'sprayCheckTitle')}
           />
 
           {/* 7-day forecast ledger rows */}
