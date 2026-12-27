@@ -44,6 +44,7 @@ import type {
 import { enqueueOfflineAction } from '../lib/offlineStore.ts';
 import { aiFetch } from '../lib/authFetch.ts';
 import { t } from '../i18n/translations.ts';
+import { ts } from '../i18n/spokenStrings.ts';
 
 interface LossReportModalProps {
   open: boolean;
@@ -85,6 +86,7 @@ export function LossReportModal({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [activeField, setActiveField] = useState<string | null>(null);
 
   const season = getCurrentIndianSeason();
   const problemKey = cause.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'crop_loss';
@@ -100,7 +102,7 @@ export function LossReportModal({
 
   useEffect(() => {
     if (!guidedFill) return;
-    const { field, value } = guidedFill;
+    const { field, value, nonce } = guidedFill;
     if (field === 'crop') setCrop(normalizeCropValue(value));
     else if (field === 'sownArea') setSownArea(value.replace(/[^\d.]/g, ''));
     else if (field === 'areaLost') setAreaLost(value.replace(/[^\d.]/g, ''));
@@ -108,6 +110,12 @@ export function LossReportModal({
     else if (field === 'cause') setCause(normalizeLossCause(value));
     else if (field === 'severity') setSeverity(normalizeSeverity(value));
     else if (field === 'dateOfLoss') setDateOfLoss(value);
+    setActiveField(field);
+    window.dispatchEvent(
+      new CustomEvent('avni:field-focus', {
+        detail: { field, source: 'voice', nonce },
+      })
+    );
   }, [guidedFill]);
 
   useEffect(() => {
@@ -156,35 +164,25 @@ export function LossReportModal({
   const handleReviewBeforeSave = async () => {
     setErrorMsg('');
     if (sownNum <= 0 || lostNum < 0 || lostNum > sownNum * 1.5) {
-      setErrorMsg('Please enter valid sown area and area lost.');
+      setErrorMsg(ts(language, 'lossInvalidAreaError'));
       return;
     }
     if (unit === 'bigha' && !bighaType) {
-      setErrorMsg('Please choose which local bigha unit applies.');
+      setErrorMsg(ts(language, 'lossBighaError'));
       return;
     }
     setConfirmOpen(true);
     onAvatarState('ask');
     const displayCrop = getDisplayCropLabel(crop, language);
-    const baseReadback = `Please confirm your loss report: ${displayCrop}, sown area ${sownNum} ${unit}, area lost ${lostNum} ${unit}, cause ${cause.replace(/_/g, ' ')}, distress score ${breakdown.score} out of 100.`;
-    if (language !== 'en' && isOnline && !profile.isDemo) {
-      try {
-        const resp = await aiFetch('/api/ai/translate', {
-          method: 'POST',
-          body: JSON.stringify({ text: baseReadback, targetLanguage: language }),
-        });
-        if (resp.ok) {
-          const d = (await resp.json()) as { translatedText?: string };
-          if (d.translatedText) {
-            onSpeak(d.translatedText);
-            return;
-          }
-        }
-      } catch {
-        // Fallback cleanly to base readback text
-      }
-    }
-    onSpeak(baseReadback);
+    const localizedReadback = ts(language, 'lossReadback', {
+      crop: displayCrop,
+      sown: sownNum,
+      lost: lostNum,
+      unit,
+      cause: cause.replace(/_/g, ' '),
+      score: breakdown.score,
+    });
+    onSpeak(localizedReadback);
   };
 
   const handleSaveReport = async () => {
@@ -337,7 +335,7 @@ export function LossReportModal({
           createdAt: now,
         });
       } catch (err) {
-        setErrorMsg('Loss report saved privately, but officer alert could not be sent.');
+        setErrorMsg(ts(language, 'lossAlertPartialError'));
         console.error(err);
       }
     }
@@ -347,7 +345,7 @@ export function LossReportModal({
     onSpeak(
       canSendOfficerAlert
         ? t(language, 'alertSentHonest')
-        : alertBlockedReason || `Loss report saved. Distress score is ${breakdown.score}.`
+        : alertBlockedReason || ts(language, 'lossSaved', { score: breakdown.score })
     );
     onSaved(report, false);
     onClose();
@@ -362,7 +360,13 @@ export function LossReportModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="kb-card max-w-xl w-full p-5 sm:p-6 space-y-4 my-auto max-h-[92vh] overflow-y-auto text-left">
+      <div
+        data-modal-boundary="true"
+        data-form-boundary="true"
+        role="dialog"
+        aria-modal="true"
+        className="kb-card max-w-xl w-full p-5 sm:p-6 space-y-4 my-auto max-h-[92vh] overflow-y-auto text-left"
+      >
         <div className="flex items-center justify-between border-b border-[var(--kb-border)] pb-3 gap-2">
           <h2 className="text-2xl text-[var(--kb-text)]">{t(language, 'lossTitle')}</h2>
           <button
@@ -376,51 +380,56 @@ export function LossReportModal({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
+          <div data-field-row="true" data-active-field={!confirmOpen && activeField === 'crop' ? 'true' : undefined}>
             <label className="block text-base font-bold mb-1 text-[var(--kb-text)]">Crop</label>
             <input
               type="text"
               value={crop}
+              onFocus={() => setActiveField('crop')}
               onChange={(e) => setCrop(e.target.value)}
               className="w-full min-h-[48px] px-3.5 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-base"
             />
           </div>
-          <div>
+          <div data-field-row="true" data-active-field={!confirmOpen && activeField === 'dateOfLoss' ? 'true' : undefined}>
             <label className="block text-base font-bold mb-1 text-[var(--kb-text)]">{t(language, 'dateLabel')}</label>
             <input
               type="date"
               value={dateOfLoss}
+              onFocus={() => setActiveField('dateOfLoss')}
               onChange={(e) => setDateOfLoss(e.target.value)}
               className="w-full min-h-[48px] px-3.5 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-base"
             />
           </div>
-          <div>
+          <div data-field-row="true" data-active-field={!confirmOpen && activeField === 'sownArea' ? 'true' : undefined}>
             <label className="block text-base font-bold mb-1 text-[var(--kb-text)]">{t(language, 'sownAreaLabel')}</label>
             <input
               type="number"
               min="0.1"
               step="0.1"
               value={sownArea}
+              onFocus={() => setActiveField('sownArea')}
               onChange={(e) => setSownArea(e.target.value)}
               className="w-full min-h-[48px] px-3.5 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-base tabular-nums"
             />
           </div>
-          <div>
+          <div data-field-row="true" data-active-field={!confirmOpen && activeField === 'areaLost' ? 'true' : undefined}>
             <label className="block text-base font-bold mb-1 text-[var(--kb-text)]">{t(language, 'areaLostLabel')}</label>
             <input
               type="number"
               min="0"
               step="0.1"
               value={areaLost}
+              onFocus={() => setActiveField('areaLost')}
               onChange={(e) => setAreaLost(e.target.value)}
               placeholder="1.5"
               className="w-full min-h-[48px] px-3.5 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-base tabular-nums"
             />
           </div>
-          <div>
+          <div data-field-row="true" data-active-field={!confirmOpen && activeField === 'unit' ? 'true' : undefined}>
             <label className="block text-base font-bold mb-1 text-[var(--kb-text)]">{t(language, 'landUnitLabel')}</label>
             <select
               value={unit}
+              onFocus={() => setActiveField('unit')}
               onChange={(e) => setUnit(e.target.value as LandUnit)}
               className="w-full min-h-[48px] px-3.5 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-base"
             >
@@ -429,10 +438,11 @@ export function LossReportModal({
               <option value="bigha">Bigha</option>
             </select>
           </div>
-          <div>
+          <div data-field-row="true" data-active-field={!confirmOpen && activeField === 'severity' ? 'true' : undefined}>
             <label className="block text-base font-bold mb-1 text-[var(--kb-text)]">{t(language, 'severityLabel')}</label>
             <select
               value={severity}
+              onFocus={() => setActiveField('severity')}
               onChange={(e) => setSeverity(e.target.value as SeverityLevel)}
               className="w-full min-h-[48px] px-3.5 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-base"
             >
@@ -445,10 +455,11 @@ export function LossReportModal({
         </div>
 
         {unit === 'bigha' && (
-          <div>
+          <div data-field-row="true" data-active-field={!confirmOpen && activeField === 'bighaType' ? 'true' : undefined}>
             <label className="block text-base font-bold mb-1 text-[var(--kb-text)]">{t(language, 'bighaTypeLabel')}</label>
             <select
               value={bighaType}
+              onFocus={() => setActiveField('bighaType')}
               onChange={(e) => setBighaType(e.target.value as BighaType)}
               className="w-full min-h-[48px] px-3.5 rounded-[6px] border border-[var(--kb-accent)] bg-[var(--kb-warn-bg)] text-base"
             >
@@ -460,22 +471,29 @@ export function LossReportModal({
           </div>
         )}
 
-        <div>
+        <div data-field-row="true" data-active-field={!confirmOpen && activeField === 'cause' ? 'true' : undefined}>
           <label className="block text-base font-bold mb-1 text-[var(--kb-text)]">{t(language, 'causeLabel')}</label>
           <input
             type="text"
             value={cause}
+            onFocus={() => setActiveField('cause')}
             onChange={(e) => setCause(e.target.value)}
             placeholder="e.g., Flood, yellow rust, hailstorm, pest attack"
             className="w-full min-h-[48px] px-3.5 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-base"
           />
         </div>
 
-        <div>
+        <div data-field-row="true" data-active-field={!confirmOpen && activeField === 'photo' ? 'true' : undefined}>
           <label className="inline-flex items-center gap-2 min-h-[48px] px-4 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-surface-alt)] text-[var(--kb-text)] text-base font-semibold cursor-pointer">
             <Upload className="w-4 h-4" />
             <span>Optional photo</span>
-            <input type="file" accept="image/*" className="hidden" onChange={(e) => handlePhoto(e.target.files?.[0])} />
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onFocus={() => setActiveField('photo')}
+              onChange={(e) => handlePhoto(e.target.files?.[0])}
+            />
           </label>
           {photoDataUrl && (
             <img src={photoDataUrl} alt="Loss preview" className="mt-2 h-24 rounded-[6px] object-cover border border-[var(--kb-border)]" />
@@ -528,7 +546,7 @@ export function LossReportModal({
         )}
 
         {confirmOpen ? (
-          <div className="kb-slip-info p-4 space-y-3">
+          <div data-active-field="true" className="kb-slip-info p-4 space-y-3">
             <p className="text-base font-bold text-[var(--kb-text)]">{t(language, 'confirmReadbackTitle')}</p>
             <p className="text-base text-[var(--kb-text-muted)]">
               {crop}: {areaLost} / {sownArea} {unit} lost due to {cause}. Score {breakdown.score}/100.

@@ -45,6 +45,7 @@ import type {
   WeatherSnapshot,
 } from '../shared/types.ts';
 import { t } from '../i18n/translations.ts';
+import { ts } from '../i18n/spokenStrings.ts';
 import { SpraySafetyCard } from './SpraySafetyCard.tsx';
 
 interface DailySnapModalProps {
@@ -427,9 +428,9 @@ export function DailySnapModal({
         onAvatarState(intentToAvatarClip(data.intent || (analysis.healthy ? 'happy' : 'concerned')));
         const spokenBase = analysis.spokenSummary;
         const streakNote = streakUpdate.newlyUnlockedTheme
-          ? ' You reached 15 check-ins and unlocked the enhanced Khet Bahi theme!'
+          ? ts(language, 'streakUnlockedTheme')
           : streakUpdate.credited
-            ? ` Streak is now ${streakUpdate.nextStreak}.`
+            ? ts(language, 'streakNow', { count: streakUpdate.nextStreak })
             : '';
         onSpeak(`${spokenBase}${streakNote}`);
 

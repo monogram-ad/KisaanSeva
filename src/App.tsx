@@ -88,6 +88,7 @@ import type {
   WeatherSnapshot,
 } from './shared/types.ts';
 import { t } from './i18n/translations.ts';
+import { ts } from './i18n/spokenStrings.ts';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { AvatarStage } from './components/AvatarStage.tsx';
 import { LanguageSelector } from './components/LanguageSelector.tsx';
@@ -340,13 +341,15 @@ function FarmerApp() {
         const snap = await getDoc(doc(db, 'farmers', user.uid));
         if (snap.exists()) {
           const data = snap.data() as FarmerProfile;
+          const profileLang = data.language || language;
           setProfile(data);
-          setLanguage(data.language || language);
+          setLanguage(profileLang);
           if (data.enhancedThemeUnlocked || (data.streakCount ?? 0) >= 15 || (data.longestStreak ?? 0) >= 15) {
             markEnhancedUnlocked(data.enhancedThemeEnabled !== false);
           }
-          const welcome = t(data.language || language, 'homeWelcome');
+          const welcome = t(profileLang, 'homeWelcome');
           setLastReplyText(welcome);
+          setLastReplyLanguage(profileLang);
         }
       } catch {
         // Ignore transient profile load errors; keep auth ready
@@ -717,9 +720,10 @@ function FarmerApp() {
     }
   }, [profile, isOnline]);
 
-  // Update language preference AND immediately refresh displayed Demo / reply text in the new language
+  // Update language preference, stop any old-language audio, and immediately refresh/speak in the new language
   const handleSelectLanguage = useCallback(
-    async (lang: LanguageCode) => {
+    async (lang: LanguageCode, opts?: { announce?: boolean }) => {
+      stopSpeaking();
       setLanguage(lang);
       setLastReplyLanguage(lang);
       setSpeechNotice('');
@@ -727,7 +731,11 @@ function FarmerApp() {
       localStorage.setItem(LANG_STORAGE_KEY, lang);
 
       if (profile?.isDemo) {
-        applyDemoBundle(lang, t(lang, 'demoWelcome'));
+        const welcome = t(lang, 'demoWelcome');
+        applyDemoBundle(lang, welcome);
+        if (opts?.announce) {
+          handleSpeak(welcome, lang);
+        }
         return;
       }
 
@@ -739,14 +747,14 @@ function FarmerApp() {
         }).catch(() => {});
       }
 
-      // Immediately update or translate the currently displayed reply slip so old-language text doesn't linger
       const prevReply = lastReplyText.trim();
-      if (!prevReply) {
-        setLastReplyText(t(lang, 'homeWelcome'));
-        return;
-      }
-      if (!isOnline || !auth.currentUser) {
-        setLastReplyText(t(lang, 'homeWelcome'));
+      if (!prevReply || !isOnline || !auth.currentUser) {
+        const welcome = t(lang, 'homeWelcome');
+        setLastReplyText(welcome);
+        setLastReplyLanguage(lang);
+        if (opts?.announce) {
+          handleSpeak(welcome, lang);
+        }
         return;
       }
       try {
@@ -759,15 +767,23 @@ function FarmerApp() {
           if (data.translatedText) {
             setLastReplyText(data.translatedText);
             setLastReplyLanguage(lang);
+            if (opts?.announce) {
+              handleSpeak(data.translatedText, lang);
+            }
             return;
           }
         }
-        setLastReplyText(t(lang, 'homeWelcome'));
       } catch {
-        setLastReplyText(t(lang, 'homeWelcome'));
+        // fall through to localized greeting
+      }
+      const welcome = t(lang, 'homeWelcome');
+      setLastReplyText(welcome);
+      setLastReplyLanguage(lang);
+      if (opts?.announce) {
+        handleSpeak(welcome, lang);
       }
     },
-    [profile, isOnline, applyDemoBundle, lastReplyText]
+    [profile, isOnline, applyDemoBundle, lastReplyText, handleSpeak]
   );
 
   const handleChangeSpeechSpeed = useCallback((nextSpeed: SpeechSpeed) => {
@@ -832,23 +848,33 @@ function FarmerApp() {
   const handleUndo = useCallback(() => {
     setUndoStack((prev) => {
       if (prev.length === 0) {
-        const msg = 'Nothing to undo right now.';
+        const msg = ts(language, 'undoEmpty');
         setLastActionNote(msg);
-        handleSpeak(msg);
+        handleSpeak(msg, language);
         return prev;
       }
       const last = prev[prev.length - 1];
       last.undo();
-      const msg = `Undid: ${last.label}`;
+      const msg = ts(language, 'undid', { label: last.label });
       setLastActionNote(msg);
-      handleSpeak(msg);
+      handleSpeak(msg, language);
       return prev.slice(0, -1);
     });
-  }, [handleSpeak]);
+  }, [handleSpeak, language]);
 
   // Execute one strictly validated app action
   const executeValidatedAction = useCallback(
     (action: ValidatedAppAction, fromConfirmation = false): string => {
+      const tabLabel = (tab: AppTab) => {
+        switch (tab) {
+          case 'home': return t(language, 'tabHome');
+          case 'crop_check': return t(language, 'tabCropCheck');
+          case 'crop_advice': return t(language, 'tabCropAdvice');
+          case 'weather': return t(language, 'tabWeather');
+          case 'diary': return t(language, 'tabDiary');
+          case 'notifications': return t(language, 'tabNotifications');
+        }
+      };
       switch (action.name) {
         case 'open_tab': {
           const prevTab = activeTab;
@@ -856,37 +882,38 @@ function FarmerApp() {
           const prevLoss = lossOpen;
           if (action.args.tab === 'settings') {
             setSettingsOpen(true);
-            pushUndo({ label: 'Opened Settings', undo: () => setSettingsOpen(prevSettings) });
-            return 'Opened settings.';
+            pushUndo({ label: t(language, 'settings'), undo: () => setSettingsOpen(prevSettings) });
+            return ts(language, 'openedSettings');
           }
           if (action.args.tab === 'loss_report') {
             setLossOpen(true);
-            pushUndo({ label: 'Opened Loss Report', undo: () => setLossOpen(prevLoss) });
-            return 'Opened the crop loss report form.';
+            pushUndo({ label: t(language, 'reportLoss'), undo: () => setLossOpen(prevLoss) });
+            return ts(language, 'openedLossReport');
           }
           setSettingsOpen(false);
           setLossOpen(false);
           navigateTab(action.args.tab);
-          pushUndo({ label: `Opened ${action.args.tab}`, undo: () => navigateTab(prevTab, false) });
-          return `Opened ${action.args.tab.replace('_', ' ')}.`;
+          const lbl = tabLabel(action.args.tab);
+          pushUndo({ label: lbl, undo: () => navigateTab(prevTab, false) });
+          return ts(language, 'openedTab', { tab: lbl });
         }
         case 'go_back': {
           if (lossOpen) {
             setLossOpen(false);
-            return 'Closed the loss report form.';
+            return ts(language, 'closedLossReport');
           }
           if (settingsOpen) {
             setSettingsOpen(false);
-            return 'Closed settings.';
+            return ts(language, 'closedSettings');
           }
           if (tabHistory.length > 0) {
             const prev = tabHistory[tabHistory.length - 1];
             setTabHistory((h) => h.slice(0, -1));
             setActiveTab(prev);
-            return `Went back to ${prev.replace('_', ' ')}.`;
+            return ts(language, 'wentBack', { tab: tabLabel(prev) });
           }
           setActiveTab('home');
-          return 'Returned to home.';
+          return ts(language, 'returnedHome');
         }
         case 'scroll': {
           const prevY = window.scrollY;
@@ -895,42 +922,69 @@ function FarmerApp() {
           else if (dir === 'bottom') window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
           else if (dir === 'down') window.scrollBy({ top: 420, behavior: 'smooth' });
           else window.scrollBy({ top: -420, behavior: 'smooth' });
-          pushUndo({ label: `Scrolled ${dir}`, undo: () => window.scrollTo({ top: prevY, behavior: 'smooth' }) });
-          return `Scrolled ${dir}.`;
+          const dirWord =
+            dir === 'top'
+              ? ts(language, 'dirTop')
+              : dir === 'bottom'
+                ? ts(language, 'dirBottom')
+                : dir === 'down'
+                  ? ts(language, 'dirDown')
+                  : ts(language, 'dirUp');
+          pushUndo({ label: dirWord, undo: () => window.scrollTo({ top: prevY, behavior: 'smooth' }) });
+          return ts(language, 'scrolled', { dir: dirWord });
         }
         case 'change_language': {
           const prevLang = language;
-          handleSelectLanguage(action.args.language);
-          pushUndo({ label: `Changed language to ${action.args.language}`, undo: () => handleSelectLanguage(prevLang) });
-          return `Changed language to ${action.args.language}.`;
+          const nextLang = action.args.language;
+          const nextMeta = getLanguageMeta(nextLang);
+          handleSelectLanguage(nextLang);
+          pushUndo({ label: nextMeta.nativeName, undo: () => handleSelectLanguage(prevLang) });
+          return ts(nextLang, 'changedLanguage', { lang: nextMeta.nativeName });
         }
         case 'change_theme': {
           const wantsDark = action.args.theme === 'dark' ? true : action.args.theme === 'light' ? false : theme !== 'dark';
           if ((wantsDark && theme !== 'dark') || (!wantsDark && theme === 'dark')) {
             toggleTheme();
-            pushUndo({ label: `Switched to ${wantsDark ? 'dark' : 'light'} theme`, undo: () => toggleTheme() });
+            pushUndo({
+              label: wantsDark ? ts(language, 'switchedThemeDark') : ts(language, 'switchedThemeLight'),
+              undo: () => toggleTheme(),
+            });
           }
-          return `Switched to ${wantsDark ? 'dark' : 'light'} theme.`;
+          return wantsDark ? ts(language, 'switchedThemeDark') : ts(language, 'switchedThemeLight');
         }
         case 'set_mute': {
           const prevMuted = muted;
           if (action.args.muted) stopSpeaking();
           setMuted(action.args.muted);
-          pushUndo({ label: action.args.muted ? 'Muted voice' : 'Unmuted voice', undo: () => setMuted(prevMuted) });
-          return action.args.muted ? 'Voice muted.' : 'Voice turned back on.';
+          pushUndo({
+            label: action.args.muted ? t(language, 'mute') : t(language, 'unmute'),
+            undo: () => setMuted(prevMuted),
+          });
+          return action.args.muted ? ts(language, 'voiceMuted') : ts(language, 'voiceUnmuted');
         }
         case 'set_speech_speed': {
           const prevSpeed = speechSpeed;
           handleChangeSpeechSpeed(action.args.speed);
-          pushUndo({ label: `Speech speed ${action.args.speed}`, undo: () => handleChangeSpeechSpeed(prevSpeed) });
-          return `Set speech speed to ${action.args.speed}.`;
+          const speedWord =
+            action.args.speed === 'slow'
+              ? ts(language, 'speedSlowWord')
+              : action.args.speed === 'fast'
+                ? ts(language, 'speedFastWord')
+                : ts(language, 'speedNormalWord');
+          pushUndo({ label: speedWord, undo: () => handleChangeSpeechSpeed(prevSpeed) });
+          return ts(language, 'setSpeechSpeed', { speed: speedWord });
         }
         case 'set_address_term': {
           const prevTerm = profile?.addressTerm ?? 'kisan_ji';
           handleChangeAddressTerm(action.args.addressTerm);
-          pushUndo({ label: `Address term updated`, undo: () => handleChangeAddressTerm(prevTerm) });
-          const label = action.args.addressTerm === 'bhai' ? 'Bhai' : action.args.addressTerm === 'behen' ? 'Behen' : 'Kisan ji';
-          return `I will call you ${label}.`;
+          const label =
+            action.args.addressTerm === 'bhai'
+              ? t(language, 'addressBhai')
+              : action.args.addressTerm === 'behen'
+                ? t(language, 'addressBehen')
+                : t(language, 'addressKisanJi');
+          pushUndo({ label, undo: () => handleChangeAddressTerm(prevTerm) });
+          return ts(language, 'addressUpdated', { label });
         }
         case 'fill_field': {
           const n = nextNonce();
@@ -940,26 +994,26 @@ function FarmerApp() {
           else if (action.args.form === 'diary_search') navigateTab('diary');
           else if (action.args.form === 'loss_report') setLossOpen(true);
           setGuidedFillState({ nonce: n, form: action.args.form, field: action.args.field, value: action.args.value });
-          return `Filled ${action.args.field} with "${action.args.value}".`;
+          return ts(language, 'filledField', { field: action.args.field, value: action.args.value });
         }
         case 'open_camera_or_upload': {
           navigateTab('crop_check');
           setCropCheckHighlight(action.args.mode);
           return action.args.mode === 'camera'
-            ? 'Opened Crop Check. Tap here on the camera button to take a leaf photo.'
-            : 'Opened Crop Check. Tap here on the upload button to choose a leaf photo.';
+            ? ts(language, 'openedCropCheckCamera')
+            : ts(language, 'openedCropCheckUpload');
         }
         case 'replay_answer': {
           if (lastReplyText) {
-            handleSpeak(lastReplyText);
-            return 'Replaying last answer.';
+            handleSpeak(lastReplyText, lastReplyLanguage);
+            return ts(language, 'replayingAnswer');
           }
-          return 'There is no previous answer to replay yet.';
+          return ts(language, 'noPreviousAnswer');
         }
         case 'read_notifications': {
           navigateTab('notifications');
           const list = action.args.filter === 'all' ? notifications : notifications.filter((n) => !n.read);
-          if (list.length === 0) return 'You have no unread notifications.';
+          if (list.length === 0) return ts(language, 'noUnreadNotifications');
           return list
             .slice(0, 3)
             .map((n) => `${n.title}: ${n.body}`)
@@ -968,18 +1022,18 @@ function FarmerApp() {
         case 'dismiss_notification': {
           if (action.args.target === 'popup' && popupNotif) {
             handleAcknowledgeNotif(popupNotif);
-            return 'Dismissed the popup notification.';
+            return ts(language, 'dismissedPopup');
           }
           if (action.args.target === 'all') {
             notifications.filter((n) => !n.read).forEach((n) => handleAcknowledgeNotif(n));
-            return 'Marked all notifications as read.';
+            return ts(language, 'markedAllRead');
           }
           const latest = notifications.find((n) => !n.read);
           if (latest) {
             handleAcknowledgeNotif(latest);
-            return `Dismissed notification: ${latest.title}.`;
+            return ts(language, 'dismissedNotification', { title: latest.title });
           }
-          return 'No unread notifications to dismiss.';
+          return ts(language, 'noUnreadToDismiss');
         }
         case 'search_diary': {
           navigateTab('diary');
@@ -990,7 +1044,9 @@ function FarmerApp() {
             season: action.args.season,
             type: action.args.type,
           });
-          return `Opened your diary${action.args.query ? ` and searched for "${action.args.query}"` : ''}.`;
+          return action.args.query
+            ? ts(language, 'openedDiaryQuery', { query: action.args.query })
+            : ts(language, 'openedDiary');
         }
         case 'submit_form': {
           const n = nextNonce();
@@ -998,34 +1054,34 @@ function FarmerApp() {
             setLossOpen(true);
             setGuidedSubmitState({ form: 'loss_report', nonce: n });
             return fromConfirmation
-              ? 'Opened the final loss report confirmation screen.'
-              : 'Please review and confirm your loss report first.';
+              ? ts(language, 'openedLossConfirm')
+              : ts(language, 'reviewLossFirst');
           }
           if (action.args.form === 'crop_check') {
             navigateTab('crop_check');
             setGuidedSubmitState({ form: 'crop_check', nonce: n });
-            return 'Started analyzing your selected leaf photo.';
+            return ts(language, 'startedLeafAnalysis');
           }
           if (action.args.form === 'crop_advice') {
             navigateTab('crop_advice');
             setGuidedSubmitState({ form: 'crop_advice', nonce: n });
-            return 'Requesting crop advice.';
+            return ts(language, 'requestingCropAdvice');
           }
           if (action.args.form === 'weather_search') {
             navigateTab('weather');
             setGuidedSubmitState({ form: 'weather_search', nonce: n });
-            return 'Searching weather for that place.';
+            return ts(language, 'searchingWeather');
           }
           navigateTab('diary');
           setGuidedSubmitState({ form: 'diary_question', nonce: n });
-          return 'Checking your diary records.';
+          return ts(language, 'checkingDiary');
         }
         case 'logout': {
-          if (!fromConfirmation) return 'Please confirm before signing out.';
+          if (!fromConfirmation) return ts(language, 'confirmBeforeSignOut');
           stopSpeaking();
           setSettingsOpen(false);
           signOut(auth);
-          return 'Signed out of Avni (Kisan Mitra).';
+          return ts(language, 'signedOut');
         }
         case 'undo_last_action': {
           handleUndo();
@@ -1046,6 +1102,7 @@ function FarmerApp() {
       speechSpeed,
       profile,
       lastReplyText,
+      lastReplyLanguage,
       notifications,
       popupNotif,
       navigateTab,
@@ -1257,13 +1314,16 @@ function FarmerApp() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onSelect={(l) => {
+          stopSpeaking();
           setLanguage(l);
+          setLastReplyLanguage(l);
+          setLastReplyText(t(l, 'homeWelcome'));
           localStorage.setItem(LANG_STORAGE_KEY, l);
         }}
         onContinue={() => {
           localStorage.setItem(LANG_CHOSEN_KEY, 'true');
           setLanguageChosen(true);
-          handleSpeak(t(language, 'homeWelcome'));
+          handleSpeak(t(language, 'homeWelcome'), language);
         }}
       />
     );
@@ -1462,8 +1522,9 @@ function FarmerApp() {
                 onOpenLanguage={() => setLangModalOpen(true)}
                 onSignedIn={(p) => {
                   setProfile(p);
+                  setLanguage(p.language);
                   setAvatarState('greet');
-                  handleSpeak(t(p.language, 'homeWelcome'));
+                  handleSpeak(t(p.language, 'homeWelcome'), p.language);
                 }}
                 onAvatarState={setAvatarState}
                 onSpeak={handleSpeak}
@@ -1861,38 +1922,39 @@ function FarmerApp() {
       {pendingConfirmAction && (
         <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
           <div className="kb-card max-w-md w-full p-6 space-y-4 text-left">
-            <h2 className="text-2xl text-[var(--kb-primary)] leading-tight">Please confirm</h2>
+            <h2 className="text-2xl text-[var(--kb-primary)] leading-tight">{ts(language, 'pleaseConfirm')}</h2>
             <p className="text-base text-[var(--kb-text)] leading-relaxed">
-              {pendingConfirmAction.confirmationPrompt || 'Do you want to proceed with this action?'}
+              {pendingConfirmAction.confirmationPrompt || ts(language, 'confirmActionPrompt')}
             </p>
             <div className="grid grid-cols-2 gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => {
                   setPendingConfirmAction(null);
-                  setLastActionNote('Action cancelled.');
-                  handleSpeak('Cancelled.');
+                  setLastActionNote(ts(language, 'actionCancelled'));
+                  handleSpeak(ts(language, 'cancelled'), language);
                 }}
                 className="min-h-[48px] rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-surface-alt)] text-[var(--kb-text)] text-base font-bold inline-flex items-center justify-center gap-1.5"
               >
                 <X className="w-4 h-4" />
-                <span>Cancel</span>
+                <span>{t(language, 'cancel')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
                   const act = pendingConfirmAction.action;
+                  const speakTargetLang = act.name === 'change_language' ? act.args.language : language;
                   setPendingConfirmAction(null);
                   const msg = executeValidatedAction(act, true);
                   if (msg) {
                     setLastActionNote(msg);
-                    handleSpeak(msg);
+                    handleSpeak(msg, speakTargetLang);
                   }
                 }}
                 className="min-h-[48px] rounded-[6px] bg-[var(--kb-primary)] hover:bg-[var(--kb-primary-hover)] text-[var(--kb-primary-ink)] text-base font-bold inline-flex items-center justify-center gap-1.5"
               >
                 <Check className="w-4 h-4" />
-                <span>Confirm</span>
+                <span>{ts(language, 'confirmBtn')}</span>
               </button>
             </div>
           </div>
@@ -1966,7 +2028,7 @@ function FarmerApp() {
             }
           }}
           onSyncNow={syncOfflineQueue}
-          onChangeLanguage={handleSelectLanguage}
+          onChangeLanguage={(lang) => handleSelectLanguage(lang, { announce: true })}
           onChangeAddressTerm={handleChangeAddressTerm}
           onChangeConsent={handleChangeConsent}
           onChangeSpeechSpeed={handleChangeSpeechSpeed}
@@ -2093,10 +2155,16 @@ function FarmerApp() {
             theme={theme}
             onToggleTheme={toggleTheme}
             onSelect={(l) => {
+              stopSpeaking();
               setLanguage(l);
+              setLastReplyLanguage(l);
+              setLastReplyText(t(l, 'homeWelcome'));
               localStorage.setItem(LANG_STORAGE_KEY, l);
             }}
-            onContinue={() => setLangModalOpen(false)}
+            onContinue={() => {
+              setLangModalOpen(false);
+              handleSpeak(t(language, 'homeWelcome'), language);
+            }}
           />
         </div>
       )}

@@ -17,6 +17,7 @@ import { auth, db, handleFirestoreError, OperationType, phoneToDemoEmail } from 
 import { BIGHA_TO_ACRE } from '../shared/distressConfig.ts';
 import type { AddressTerm, AvatarState, BighaType, FarmerProfile, LandUnit, LanguageCode } from '../shared/types.ts';
 import { t } from '../i18n/translations.ts';
+import { ts } from '../i18n/spokenStrings.ts';
 import { PointTarget } from './PointTarget.tsx';
 import { VoiceBar } from './VoiceBar.tsx';
 
@@ -157,7 +158,7 @@ export function AuthScreen({
       return false;
     }
     if (landUnit === 'bigha' && !bighaType) {
-      setErrorMsg('Please pick which local bigha unit you use so we store it accurately.');
+      setErrorMsg(ts(language, 'bighaUnitError'));
       setGuidedField('bighaType');
       onAvatarState('ask');
       onSpeak(t(language, 'bighaTypeLabel'));
@@ -170,10 +171,22 @@ export function AuthScreen({
     setErrorMsg('');
     if (!validateSignup()) return;
     setConfirmOpen(true);
-    const readback =
-      language === 'hi'
-        ? `सहेजने से पहले जांच लें: नाम ${name}, गाँव ${village}, ज़िला ${district}, राज्य ${stateName}, ज़मीन ${landArea} ${landUnit}, संबोधन ${addressTerm === 'bhai' ? 'भाई' : addressTerm === 'behen' ? 'बहन' : 'किसान जी'}। सहमति: ${officerConsent ? 'हाँ' : 'नहीं'}। क्या मैं सहेज दूँ?`
-        : `Please confirm before saving: Name ${name}, village ${village}, district ${district}, state ${stateName}, land ${landArea} ${landUnit}, address term ${addressTerm === 'bhai' ? 'Bhai' : addressTerm === 'behen' ? 'Behen' : 'Kisan ji'}, officer sharing consent ${officerConsent ? 'yes' : 'no'}.`;
+    const addrLabel =
+      addressTerm === 'bhai'
+        ? t(language, 'addressBhai')
+        : addressTerm === 'behen'
+          ? t(language, 'addressBehen')
+          : t(language, 'addressKisanJi');
+    const readback = ts(language, 'signupReadback', {
+      name,
+      village,
+      district,
+      state: stateName,
+      area: landArea,
+      unit: landUnit,
+      address: addrLabel,
+      consent: officerConsent ? ts(language, 'yesWord') : ts(language, 'noWord'),
+    });
     onSpeak(readback);
     onAvatarState('ask');
   };
@@ -227,24 +240,57 @@ export function AuthScreen({
 
   const applyExtractedFields = (fields: Record<string, string>, clarification: string) => {
     // NEVER allow voice to touch PIN
-    if (fields.phone) setPhone(fields.phone.replace(/\D/g, '').slice(-10));
-    if (fields.name) setName(fields.name);
-    if (fields.village) setVillage(fields.village);
-    if (fields.pincode) setPincode(fields.pincode.replace(/\D/g, '').slice(0, 6));
-    if (fields.district) setDistrict(fields.district);
-    if (fields.state) setStateName(fields.state);
-    if (fields.landArea) setLandArea(fields.landArea.replace(/[^\d.]/g, ''));
+    let lastVoiceField: string | null = null;
+    if (fields.phone) {
+      setPhone(fields.phone.replace(/\D/g, '').slice(-10));
+      lastVoiceField = 'phone';
+    }
+    if (fields.name) {
+      setName(fields.name);
+      lastVoiceField = 'name';
+    }
+    if (fields.village) {
+      setVillage(fields.village);
+      lastVoiceField = 'village';
+    }
+    if (fields.pincode) {
+      setPincode(fields.pincode.replace(/\D/g, '').slice(0, 6));
+      lastVoiceField = 'pincode';
+    }
+    if (fields.district) {
+      setDistrict(fields.district);
+      lastVoiceField = 'district';
+    }
+    if (fields.state) {
+      setStateName(fields.state);
+      lastVoiceField = 'stateName';
+    }
+    if (fields.landArea) {
+      setLandArea(fields.landArea.replace(/[^\d.]/g, ''));
+      lastVoiceField = 'landArea';
+    }
     if (fields.landUnit) {
       const lu = fields.landUnit.toLowerCase();
       if (lu.includes('hectare') || lu.includes('हेक्टेयर')) setLandUnit('hectare');
       else if (lu.includes('bigha') || lu.includes('बीघा') || lu.includes('ਬਿੱਘਾ')) setLandUnit('bigha');
       else if (lu.includes('acre') || lu.includes('एकड़') || lu.includes('ਏਕੜ')) setLandUnit('acre');
+      lastVoiceField = 'landUnit';
     }
     if (fields.addressTerm) {
       const at = fields.addressTerm.toLowerCase();
       if (at.includes('bhai') || at.includes('भाई') || at.includes('ਭਰਾ')) setAddressTerm('bhai');
       else if (at.includes('behen') || at.includes('बहन') || at.includes('दीदी') || at.includes('ਭੈਣ')) setAddressTerm('behen');
       else if (at.includes('kisan') || at.includes('किसान') || at.includes('ਕਿਸਾਨ')) setAddressTerm('kisan_ji');
+      lastVoiceField = 'addressTerm';
+    }
+
+    if (lastVoiceField) {
+      setGuidedField(lastVoiceField);
+      window.dispatchEvent(
+        new CustomEvent('avni:field-focus', {
+          detail: { field: lastVoiceField, source: 'voice', nonce: Date.now() },
+        })
+      );
     }
 
     if (clarification) {
@@ -345,6 +391,7 @@ export function AuthScreen({
         placeholder="Tap mic to speak your name, village, phone, or land…"
       />
 
+      <div data-form-boundary="true" className="space-y-4">
       {errorMsg && (
         <div className="kb-slip-alert p-4 text-base font-medium text-[var(--kb-alert)] flex items-start gap-2.5">
           <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
@@ -479,12 +526,13 @@ export function AuthScreen({
                   />
                 </PointTarget>
 
-                <div>
+                <div data-active-field={guidedField === 'landUnit' ? 'true' : undefined}>
                   <label className="block text-base font-bold text-[var(--kb-text)] mb-1.5">
                     {t(language, 'landUnitLabel')}
                   </label>
                   <select
                     value={landUnit}
+                    onFocus={() => setGuidedField('landUnit')}
                     onChange={(e) => {
                       const next = e.target.value as LandUnit;
                       setLandUnit(next);
@@ -510,6 +558,7 @@ export function AuthScreen({
                   </label>
                   <select
                     value={bighaType}
+                    onFocus={() => setGuidedField('bighaType')}
                     onChange={(e) => setBighaType(e.target.value as BighaType)}
                     className="w-full min-h-[50px] px-4 rounded-[6px] border border-[var(--kb-accent)] bg-[var(--kb-warn-bg)] text-base font-medium text-[var(--kb-text)]"
                   >
@@ -550,7 +599,10 @@ export function AuthScreen({
               </div>
 
               {/* Mandatory Address Term Question (never guess!) */}
-              <div className="kb-slip-info p-4">
+              <div
+                className="kb-slip-info p-4"
+                data-active-field={guidedField === 'addressTerm' ? 'true' : undefined}
+              >
                 <p className="text-base font-bold text-[var(--kb-text)] mb-2.5">
                   {t(language, 'addressQuestion')}
                 </p>
@@ -565,7 +617,11 @@ export function AuthScreen({
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setAddressTerm(opt.id)}
+                      onFocus={() => setGuidedField('addressTerm')}
+                      onClick={() => {
+                        setAddressTerm(opt.id);
+                        setGuidedField('addressTerm');
+                      }}
                       className={`min-h-[48px] px-2 rounded-[6px] text-base font-bold border transition-colors ${
                         addressTerm === opt.id
                           ? 'bg-[var(--kb-primary)] text-[var(--kb-primary-ink)] border-[var(--kb-primary)]'
@@ -579,7 +635,10 @@ export function AuthScreen({
               </div>
 
               {/* Explicit Read-Aloud Officer Sharing Consent */}
-              <div className="kb-slip-action p-4 space-y-3">
+              <div
+                className="kb-slip-action p-4 space-y-3"
+                data-active-field={guidedField === 'officerConsent' ? 'true' : undefined}
+              >
                 <div className="flex items-start gap-2.5">
                   <ShieldCheck className="w-5 h-5 text-[var(--kb-accent)] shrink-0 mt-0.5" />
                   <div>
@@ -590,6 +649,7 @@ export function AuthScreen({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    onFocus={() => setGuidedField('officerConsent')}
                     onClick={() => {
                       onAvatarState('ask');
                       onSpeak(t(language, 'consentBody'));
@@ -604,6 +664,7 @@ export function AuthScreen({
                   <input
                     type="checkbox"
                     checked={officerConsent}
+                    onFocus={() => setGuidedField('officerConsent')}
                     onChange={(e) => setOfficerConsent(e.target.checked)}
                     className="w-6 h-6 accent-[var(--kb-primary)] rounded-[4px]"
                   />
@@ -639,11 +700,12 @@ export function AuthScreen({
           </div>
         )}
       </div>
+      </div>
 
       {/* Readback confirmation sheet before saving signup profile */}
       {confirmOpen && (
         <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
-          <div className="kb-card max-w-md w-full p-6 space-y-4 text-left">
+          <div data-modal-boundary="true" data-form-boundary="true" role="dialog" aria-modal="true" className="kb-card max-w-md w-full p-6 space-y-4 text-left">
             <h2 className="text-2xl text-[var(--kb-primary)] leading-tight">
               {t(language, 'confirmReadbackTitle')}
             </h2>

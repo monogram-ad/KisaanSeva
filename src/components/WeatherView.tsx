@@ -18,6 +18,7 @@ import type {
   WeatherSnapshot,
 } from '../shared/types.ts';
 import { t } from '../i18n/translations.ts';
+import { ts } from '../i18n/spokenStrings.ts';
 import { SpraySafetyCard } from './SpraySafetyCard.tsx';
 
 interface WeatherViewProps {
@@ -281,7 +282,7 @@ export function WeatherView({
     setPendingLoc(confirmed);
     onConfirmLocation(confirmed);
     onAvatarState('happy');
-    onSpeak(`Location confirmed: ${confirmed.village || confirmed.label}.`);
+    onSpeak(ts(language, 'locationConfirmed', { place: confirmed.village || confirmed.label }));
   };
 
   return (

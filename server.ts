@@ -907,6 +907,28 @@ app.post('/api/ai/transcribe', async (req: Request, res: Response) => {
   }
 });
 
+// Bounded in-memory cache of real Gemini TTS audio clips keyed by language + text
+// Avoids burning daily TTS quota when farmers tap Sunao / replay or switch back to a recent phrase.
+const TTS_CACHE_MAX = 60;
+const ttsAudioCache = new Map<string, { audioBase64: string; mimeType: string; betaNote: string }>();
+
+function getCachedTts(key: string) {
+  const hit = ttsAudioCache.get(key);
+  if (!hit) return null;
+  // Refresh LRU order
+  ttsAudioCache.delete(key);
+  ttsAudioCache.set(key, hit);
+  return hit;
+}
+
+function setCachedTts(key: string, value: { audioBase64: string; mimeType: string; betaNote: string }) {
+  if (ttsAudioCache.size >= TTS_CACHE_MAX) {
+    const oldest = ttsAudioCache.keys().next().value;
+    if (oldest) ttsAudioCache.delete(oldest);
+  }
+  ttsAudioCache.set(key, value);
+}
+
 // Text-to-Speech using young, warm, cheerful female voice (requires signed-in user)
 app.post('/api/ai/tts', async (req: Request, res: Response) => {
   const startMs = Date.now();
@@ -921,13 +943,6 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
       return;
     }
     verifiedUid = user.uid;
-
-    const rate = enforceAiRateLimits({ uid: user.uid, ip });
-    if (!rate.allowed) {
-      logAiUsage({ route: '/api/ai/tts', uid: user.uid, ip, status: 429, outcome: 'rate_limited', latencyMs: Date.now() - startMs, ignoredClientOverrides });
-      res.status(429).json({ fallback: true, reason: rate.message });
-      return;
-    }
 
     const schema = z.object({
       text: z.string().min(1).max(1200),
@@ -956,6 +971,29 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
 
     const langMeta = getLanguageMeta(language);
     const bcp47 = getBcp47Locale(language);
+    const cacheKey = `${language}::${bcp47}::${text.trim()}`;
+
+    const cached = getCachedTts(cacheKey);
+    if (cached) {
+      logAiUsage({ route: '/api/ai/tts', uid: verifiedUid, ip, status: 200, outcome: 'cache_hit', latencyMs: Date.now() - startMs, inputSize: text.length, ignoredClientOverrides });
+      res.json({
+        fallback: false,
+        audioBase64: cached.audioBase64,
+        mimeType: cached.mimeType,
+        voice: 'Zephyr',
+        language,
+        bcp47,
+        betaNote: cached.betaNote,
+      });
+      return;
+    }
+
+    const rate = enforceAiRateLimits({ uid: user.uid, ip });
+    if (!rate.allowed) {
+      logAiUsage({ route: '/api/ai/tts', uid: user.uid, ip, status: 429, outcome: 'rate_limited', latencyMs: Date.now() - startMs, ignoredClientOverrides });
+      res.status(429).json({ fallback: true, quotaExceeded: true, reason: rate.message });
+      return;
+    }
 
     const interaction = await audioAi.interactions.create({
       model: SERVER_AI_MODELS.tts,
@@ -966,7 +1004,10 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
           annotations: [
             {
               type: 'speech_metadata',
-              style: 'Young, warm, cheerful, friendly Indian female farm advisor named Avni speaking clearly at a gentle, easy-to-follow pace like a helpful sister.',
+              style:
+                `Speak strictly in ${langMeta.englishName} (${bcp47}) — ${langMeta.promptDescription}. ` +
+                'Use a natural native Indian pronunciation for this language. Do NOT translate to English or use an English accent. ' +
+                'Voice persona: young, warm, cheerful, friendly Indian female farm advisor named Avni speaking clearly at a gentle, easy-to-follow pace like a helpful sister.',
             },
           ],
         },
@@ -988,25 +1029,40 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
       logAiUsage({ route: '/api/ai/tts', uid: verifiedUid, ip, status: 200, outcome: 'fallback_empty', latencyMs: Date.now() - startMs, inputSize: text.length, ignoredClientOverrides });
       res.json({
         fallback: true,
+        language,
+        bcp47,
         reason: langMeta.ttsNote || `Voice output is unavailable for ${langMeta.englishName} right now. Falling back to device speech or text.`,
       });
       return;
     }
 
+    const resultPayload = {
+      audioBase64: audio.data,
+      mimeType: audio.mime_type || 'audio/wav',
+      betaNote: langMeta.ttsNote || '',
+    };
+    setCachedTts(cacheKey, resultPayload);
+
     logAiUsage({ route: '/api/ai/tts', uid: verifiedUid, ip, status: 200, outcome: 'ok', latencyMs: Date.now() - startMs, inputSize: text.length, ignoredClientOverrides });
     res.json({
       fallback: false,
-      audioBase64: audio.data,
-      mimeType: audio.mime_type || 'audio/wav',
+      audioBase64: resultPayload.audioBase64,
+      mimeType: resultPayload.mimeType,
       voice: 'Zephyr',
-      betaNote: langMeta.ttsNote || '',
+      language,
+      bcp47,
+      betaNote: resultPayload.betaNote,
     });
   } catch (err) {
     const info = getApiErrorInfo(err);
-    logAiUsage({ route: '/api/ai/tts', uid: verifiedUid, ip, status: info.status, outcome: 'fallback_error', latencyMs: Date.now() - startMs, ignoredClientOverrides });
+    const isQuota = info.status === 429 || /rate limit|quota|resource_exhausted/i.test(info.message);
+    logAiUsage({ route: '/api/ai/tts', uid: verifiedUid, ip, status: info.status, outcome: isQuota ? 'fallback_quota' : 'fallback_error', latencyMs: Date.now() - startMs, ignoredClientOverrides });
     res.json({
       fallback: true,
-      reason: `${info.message} Falling back to browser speech or text.`,
+      quotaExceeded: isQuota,
+      reason: isQuota
+        ? 'Daily cloud voice quota reached. Using device voice if available.'
+        : `${info.message} Falling back to browser speech or text.`,
     });
   }
 });
@@ -1913,7 +1969,111 @@ STRICT RULES:
   }
 });
 
-// Crop Advice: auth -> rate limit -> safety -> scope -> 3 options with reasons, water need, main risks. No invented yields or prices.
+const CropAdviceInputSchema = z.object({
+  location: z.string().min(2).max(200),
+  season: z.string().min(2).max(60),
+  soilType: z.string().min(2).max(80),
+  waterSource: z.string().min(2).max(80),
+  landArea: z.string().min(1).max(80),
+  previousCrop: z.string().max(80).default('None'),
+  language: LanguageSchema,
+  addressTerm: AddressTermSchema,
+  replyCount: z.number().int().min(0).default(0),
+});
+
+function normalizeCropWaterNeed(raw: string): 'low' | 'medium' | 'high' {
+  const v = raw.trim().toLowerCase();
+  if (v.includes('high')) return 'high';
+  if (v.includes('low')) return 'low';
+  return 'medium';
+}
+
+function cleanTaggedLineValue(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[-*•]\s*/, '')
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .trim();
+}
+
+async function runCropAdvicePrechecks(
+  req: Request,
+  d: z.infer<typeof CropAdviceInputSchema>
+): Promise<
+  | { ok: true; combinedText: string }
+  | { ok: false; kind: 'safety'; safety: SafetyEvaluation; combinedText: string }
+  | { ok: false; kind: 'off_topic'; refusal: string; combinedText: string }
+> {
+  const combinedText = `${d.location} ${d.season} ${d.soilType} ${d.waterSource} ${d.previousCrop}`;
+
+  // Fast synchronous cooldown + keyword safety check first (0ms)
+  const cooldown = checkCooldownResponse(req, d.language);
+  if (cooldown) {
+    return { ok: false, kind: 'safety', safety: cooldown, combinedText };
+  }
+  const localSafety = evaluateTextSafety(combinedText, d.language);
+  if (!localSafety.allowed) {
+    if (localSafety.category !== 'self_harm') {
+      const cooldownSec = recordViolation(getActorKey(req));
+      if (cooldownSec > 0) {
+        return {
+          ok: false,
+          kind: 'safety',
+          safety: { ...localSafety, cooldownRemainingSeconds: cooldownSec },
+          combinedText,
+        };
+      }
+    }
+    return { ok: false, kind: 'safety', safety: localSafety, combinedText };
+  }
+
+  // Run semantic safety check & scope classifier in PARALLEL to cut latency in half
+  const [aiSafetyCat, scope] = await Promise.all([
+    combinedText.trim().length > 2 ? runGeminiTextSafetyCheck(combinedText) : Promise.resolve('safe' as const),
+    classifyRequestScope(ai, combinedText),
+  ]);
+
+  if (aiSafetyCat === 'self_harm') {
+    return {
+      ok: false,
+      kind: 'safety',
+      combinedText,
+      safety: {
+        allowed: false,
+        category: 'self_harm',
+        replyMessage: CARE_MESSAGE_BY_LANG[d.language] ?? CARE_MESSAGE_BY_LANG.en,
+        supportResources: { teleManas: TELE_MANAS_NUMBER, emergency: EMERGENCY_NUMBER },
+      },
+    };
+  }
+  if (aiSafetyCat !== 'safe') {
+    const cooldownSec = recordViolation(getActorKey(req));
+    return {
+      ok: false,
+      kind: 'safety',
+      combinedText,
+      safety: {
+        allowed: false,
+        category: aiSafetyCat,
+        replyMessage: POLITE_REFUSAL_BY_LANG[d.language] ?? POLITE_REFUSAL_BY_LANG.en,
+        cooldownRemainingSeconds: cooldownSec > 0 ? cooldownSec : undefined,
+      },
+    };
+  }
+  if (scope === 'off_topic') {
+    recordMisuseEvent(getActorKey(req));
+    return {
+      ok: false,
+      kind: 'off_topic',
+      combinedText,
+      refusal: OFF_TOPIC_REFUSAL_BY_LANG[d.language] ?? OFF_TOPIC_REFUSAL_BY_LANG.en,
+    };
+  }
+
+  return { ok: true, combinedText };
+}
+
+// Crop Advice: auth -> rate limit -> parallel safety+scope -> 3 options with reasons, water need, main risks. No invented yields or prices.
 app.post('/api/ai/crop-advice', async (req: Request, res: Response) => {
   const startMs = Date.now();
   const ip = getClientIp(req);
@@ -1936,38 +2096,22 @@ app.post('/api/ai/crop-advice', async (req: Request, res: Response) => {
       return;
     }
 
-    const schema = z.object({
-      location: z.string().min(2).max(200),
-      season: z.string().min(2).max(60),
-      soilType: z.string().min(2).max(80),
-      waterSource: z.string().min(2).max(80),
-      landArea: z.string().min(1).max(80),
-      previousCrop: z.string().max(80).default('None'),
-      language: LanguageSchema,
-      addressTerm: AddressTermSchema,
-      replyCount: z.number().int().min(0).default(0),
-    });
-    const parsed = schema.safeParse(req.body);
+    const parsed = CropAdviceInputSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Please complete all crop advice fields.' });
       return;
     }
 
     const d = parsed.data;
-    const combinedText = `${d.location} ${d.season} ${d.soilType} ${d.waterSource} ${d.previousCrop}`;
-    const safety = await evaluateFullTextSafety(req, combinedText, d.language);
-    if (!safety.allowed) {
-      logAiUsage({ route: '/api/ai/crop-advice', uid: verifiedUid, ip, status: 200, outcome: safety.category, latencyMs: Date.now() - startMs, inputSize: combinedText.length, ignoredClientOverrides });
-      res.json({ safety });
-      return;
-    }
-
-    const scope = await classifyRequestScope(ai, combinedText);
-    if (scope === 'off_topic') {
-      recordMisuseEvent(getActorKey(req));
-      const refusal = OFF_TOPIC_REFUSAL_BY_LANG[d.language] ?? OFF_TOPIC_REFUSAL_BY_LANG.en;
-      logAiUsage({ route: '/api/ai/crop-advice', uid: verifiedUid, ip, status: 200, outcome: 'off_topic', scope: 'off_topic', latencyMs: Date.now() - startMs, inputSize: combinedText.length, ignoredClientOverrides });
-      res.status(400).json({ error: refusal, scope: 'off_topic' });
+    const pre = await runCropAdvicePrechecks(req, d);
+    if (!pre.ok) {
+      if (pre.kind === 'safety') {
+        logAiUsage({ route: '/api/ai/crop-advice', uid: verifiedUid, ip, status: 200, outcome: pre.safety.category, latencyMs: Date.now() - startMs, inputSize: pre.combinedText.length, ignoredClientOverrides });
+        res.json({ safety: pre.safety });
+        return;
+      }
+      logAiUsage({ route: '/api/ai/crop-advice', uid: verifiedUid, ip, status: 200, outcome: 'off_topic', scope: 'off_topic', latencyMs: Date.now() - startMs, inputSize: pre.combinedText.length, ignoredClientOverrides });
+      res.status(400).json({ error: pre.refusal, scope: 'off_topic' });
       return;
     }
 
@@ -1982,6 +2126,7 @@ app.post('/api/ai/crop-advice', async (req: Request, res: Response) => {
 STRICT RULES:
 - Clearly state these are ESTIMATES only.
 - NEVER invent rupee prices, market profits, or guaranteed quintal/acre yields.
+- Keep each reason concise (1-2 clear sentences) and list 2 short main risks per crop.
 - Give practical rotation-aware reasons, water need (low/medium/high), main risks, and a rough growing duration note.
 - CRITICAL OUTPUT LANGUAGE: Write ALL user-facing text fields (cropName, reason, mainRisks, durationNote, spokenSummary, and disclaimer) strictly in ${getLanguageMeta(d.language).promptDescription}. Do NOT write them in English unless the selected language is English. Keep ONLY waterNeed as low/medium/high.`,
       }),
@@ -2011,6 +2156,7 @@ STRICT RULES:
           required: ['options', 'spokenSummary', 'disclaimer'],
         },
       },
+      generation_config: { thinking_level: 'minimal' },
       store: false,
     });
 
@@ -2037,7 +2183,7 @@ STRICT RULES:
       return;
     }
 
-    logAiUsage({ route: '/api/ai/crop-advice', uid: verifiedUid, ip, status: 200, outcome: 'ok', scope: 'allowed', latencyMs: Date.now() - startMs, inputSize: combinedText.length, outputSize: validated.data.spokenSummary.length, ignoredClientOverrides });
+    logAiUsage({ route: '/api/ai/crop-advice', uid: verifiedUid, ip, status: 200, outcome: 'ok', scope: 'allowed', latencyMs: Date.now() - startMs, inputSize: pre.combinedText.length, outputSize: validated.data.spokenSummary.length, ignoredClientOverrides });
     if (validated.data.spokenSummary) {
       void queueCondensedDeviceReply(verifiedUid, validated.data.spokenSummary, {
         source: 'crop_advice',
@@ -2053,6 +2199,259 @@ STRICT RULES:
     const info = getApiErrorInfo(err);
     logAiUsage({ route: '/api/ai/crop-advice', uid: verifiedUid, ip, status: info.status, outcome: 'error', latencyMs: Date.now() - startMs, ignoredClientOverrides });
     res.status(info.status).json({ error: info.message });
+  }
+});
+
+// Crop Advice Streaming (SSE): streams each crop card & field progressively so users start reading right away
+app.post('/api/ai/crop-advice/stream', async (req: Request, res: Response) => {
+  const startMs = Date.now();
+  const ip = getClientIp(req);
+  const ignoredClientOverrides = hasClientOverrideKeys(req.body);
+  let verifiedUid: string | null = null;
+  let clientClosed = false;
+
+  req.on('close', () => {
+    clientClosed = true;
+  });
+
+  const writeEvent = (payload: Record<string, unknown>) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  try {
+    const user = await verifyFirebaseBearer(req);
+    if (!user) {
+      logAiUsage({ route: '/api/ai/crop-advice/stream', uid: null, ip, status: 401, outcome: 'auth_required', latencyMs: Date.now() - startMs, ignoredClientOverrides });
+      sendAuthRequired(res);
+      return;
+    }
+    verifiedUid = user.uid;
+    (req as Request & { verifiedUid?: string }).verifiedUid = user.uid;
+
+    const rate = enforceAiRateLimits({ uid: user.uid, ip });
+    if (!rate.allowed) {
+      logAiUsage({ route: '/api/ai/crop-advice/stream', uid: user.uid, ip, status: 429, outcome: 'rate_limited', latencyMs: Date.now() - startMs, ignoredClientOverrides });
+      res.status(429).json({ error: rate.message, retryAfterSec: rate.retryAfterSec });
+      return;
+    }
+
+    const parsed = CropAdviceInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Please complete all crop advice fields.' });
+      return;
+    }
+
+    const d = parsed.data;
+
+    // Open SSE stream immediately so client shows active progressive state without buffering
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    writeEvent({ type: 'status', stage: 'checking' });
+
+    const pre = await runCropAdvicePrechecks(req, d);
+    if (!pre.ok) {
+      if (pre.kind === 'safety') {
+        logAiUsage({ route: '/api/ai/crop-advice/stream', uid: verifiedUid, ip, status: 200, outcome: pre.safety.category, latencyMs: Date.now() - startMs, inputSize: pre.combinedText.length, ignoredClientOverrides });
+        writeEvent({ type: 'safety', safety: pre.safety });
+        res.end();
+        return;
+      }
+      logAiUsage({ route: '/api/ai/crop-advice/stream', uid: verifiedUid, ip, status: 200, outcome: 'off_topic', scope: 'off_topic', latencyMs: Date.now() - startMs, inputSize: pre.combinedText.length, ignoredClientOverrides });
+      writeEvent({ type: 'error', status: 400, scope: 'off_topic', error: pre.refusal });
+      res.end();
+      return;
+    }
+
+    writeEvent({ type: 'status', stage: 'generating' });
+
+    const langDesc = getLanguageMeta(d.language).promptDescription;
+    const stream = await ai.interactions.create({
+      model: SERVER_AI_MODELS.text,
+      input: `Location: ${d.location}\nSeason: ${d.season}\nSoil: ${d.soilType}\nWater source: ${d.waterSource}\nLand area: ${d.landArea}\nPrevious crop: ${d.previousCrop}`,
+      system_instruction: buildLockedSystemInstruction({
+        language: d.language,
+        addressTerm: d.addressTerm,
+        replyCount: d.replyCount,
+        taskContext: `Suggest exactly 3 suitable crop options for this Indian farm.
+STRICT RULES:
+- Clearly state these are ESTIMATES only.
+- NEVER invent rupee prices, market profits, or guaranteed quintal/acre yields.
+- Keep each reason concise (1-2 short, practical sentences) and list 2 short risks per crop.
+- CRITICAL OUTPUT LANGUAGE: Write ALL values (except OPT*_WATER) strictly in ${langDesc}. Do NOT write them in English unless the selected language is English. Keep ONLY OPT1_WATER, OPT2_WATER, OPT3_WATER as exactly one of: low, medium, high.
+- CRITICAL STREAMING FORMAT: Output plain text lines ONLY, NO markdown fences, NO extra blank lines, NO bullets, in this EXACT order (one field per line, no newlines inside values):
+OPT1_NAME: <crop 1 name>
+OPT1_WATER: <low|medium|high>
+OPT1_DURATION: <rough duration>
+OPT1_REASON: <1-2 short rotation-aware sentences>
+OPT1_RISK: <short risk 1>
+OPT1_RISK: <short risk 2>
+OPT2_NAME: <crop 2 name>
+OPT2_WATER: <low|medium|high>
+OPT2_DURATION: <rough duration>
+OPT2_REASON: <1-2 short rotation-aware sentences>
+OPT2_RISK: <short risk 1>
+OPT2_RISK: <short risk 2>
+OPT3_NAME: <crop 3 name>
+OPT3_WATER: <low|medium|high>
+OPT3_DURATION: <rough duration>
+OPT3_REASON: <1-2 short rotation-aware sentences>
+OPT3_RISK: <short risk 1>
+OPT3_RISK: <short risk 2>
+SUMMARY: <short 2-sentence spoken summary mentioning all 3 crops>
+DISCLAIMER: <1 short sentence stating these are estimates only>`,
+      }),
+      generation_config: { thinking_level: 'minimal' },
+      stream: true,
+      store: false,
+    });
+
+    const draftOptions: Array<{
+      cropName: string;
+      reason: string;
+      waterNeed: 'low' | 'medium' | 'high';
+      mainRisks: string[];
+      durationNote: string;
+    }> = [
+      { cropName: '', reason: '', waterNeed: 'medium', mainRisks: [], durationNote: '' },
+      { cropName: '', reason: '', waterNeed: 'medium', mainRisks: [], durationNote: '' },
+      { cropName: '', reason: '', waterNeed: 'medium', mainRisks: [], durationNote: '' },
+    ];
+    let spokenSummary = '';
+    let disclaimer = '';
+
+    const processCompleteLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line) return;
+      const match = line.match(/^(OPT([123])_(NAME|WATER|DURATION|REASON|RISK)|SUMMARY|DISCLAIMER)\s*:\s*(.*)$/i);
+      if (!match) return;
+      const tag = match[1].toUpperCase();
+      const rawVal = match[4] || '';
+      const val = cleanTaggedLineValue(rawVal);
+      if (!val) return;
+
+      if (tag === 'SUMMARY') {
+        spokenSummary = val.slice(0, 1200);
+        writeEvent({ type: 'field', field: 'spokenSummary', value: spokenSummary });
+        return;
+      }
+      if (tag === 'DISCLAIMER') {
+        disclaimer = val.slice(0, 400);
+        writeEvent({ type: 'field', field: 'disclaimer', value: disclaimer });
+        return;
+      }
+
+      const optIdx = Number(match[2]) - 1;
+      const sub = match[3].toUpperCase();
+      const opt = draftOptions[optIdx];
+      if (!opt) return;
+
+      if (sub === 'NAME') {
+        opt.cropName = val;
+        writeEvent({ type: 'field', optionIndex: optIdx, field: 'cropName', value: val });
+      } else if (sub === 'WATER') {
+        const w = normalizeCropWaterNeed(val);
+        opt.waterNeed = w;
+        writeEvent({ type: 'field', optionIndex: optIdx, field: 'waterNeed', value: w });
+      } else if (sub === 'DURATION') {
+        opt.durationNote = val;
+        writeEvent({ type: 'field', optionIndex: optIdx, field: 'durationNote', value: val });
+      } else if (sub === 'REASON') {
+        opt.reason = val;
+        writeEvent({ type: 'field', optionIndex: optIdx, field: 'reason', value: val });
+      } else if (sub === 'RISK' && opt.mainRisks.length < 5) {
+        opt.mainRisks.push(val);
+        writeEvent({ type: 'field', optionIndex: optIdx, field: 'risk', value: val });
+      }
+    };
+
+    const emitPartialLine = (rawLine: string) => {
+      const line = rawLine.trimStart();
+      const match = line.match(/^(OPT([123])_(NAME|DURATION|REASON)|SUMMARY|DISCLAIMER)\s*:\s*(.+)$/i);
+      if (!match) return;
+      const tag = match[1].toUpperCase();
+      const val = cleanTaggedLineValue(match[4]);
+      if (val.length < 2) return;
+
+      if (tag === 'SUMMARY') {
+        writeEvent({ type: 'partial', field: 'spokenSummary', value: val.slice(0, 1200) });
+      } else if (tag === 'DISCLAIMER') {
+        writeEvent({ type: 'partial', field: 'disclaimer', value: val.slice(0, 400) });
+      } else {
+        const optIdx = Number(match[2]) - 1;
+        const sub = match[3].toUpperCase();
+        const fieldName = sub === 'NAME' ? 'cropName' : sub === 'DURATION' ? 'durationNote' : 'reason';
+        writeEvent({ type: 'partial', optionIndex: optIdx, field: fieldName, value: val });
+      }
+    };
+
+    let lineBuffer = '';
+    for await (const event of stream) {
+      if (clientClosed) break;
+      if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+        lineBuffer += event.delta.text;
+        const parts = lineBuffer.split(/\r?\n/);
+        lineBuffer = parts.pop() ?? '';
+        for (const complete of parts) {
+          processCompleteLine(complete);
+        }
+        if (lineBuffer.length > 0) {
+          emitPartialLine(lineBuffer);
+        }
+      }
+    }
+    if (!clientClosed && lineBuffer.trim().length > 0) {
+      processCompleteLine(lineBuffer);
+    }
+
+    if (clientClosed) {
+      res.end();
+      return;
+    }
+
+    const finalOptions = draftOptions.filter((o) => o.cropName.trim().length > 0);
+    if (finalOptions.length === 0) {
+      logAiUsage({ route: '/api/ai/crop-advice/stream', uid: verifiedUid, ip, status: 502, outcome: 'error', latencyMs: Date.now() - startMs, inputSize: pre.combinedText.length, ignoredClientOverrides });
+      writeEvent({ type: 'error', status: 502, error: 'Received an incomplete crop recommendation. Please retry.' });
+      res.end();
+      return;
+    }
+
+    const advice = {
+      options: finalOptions.slice(0, 3),
+      spokenSummary:
+        spokenSummary ||
+        finalOptions.map((o) => o.cropName).join(', '),
+      disclaimer,
+    };
+
+    logAiUsage({ route: '/api/ai/crop-advice/stream', uid: verifiedUid, ip, status: 200, outcome: 'ok', scope: 'allowed', latencyMs: Date.now() - startMs, inputSize: pre.combinedText.length, outputSize: advice.spokenSummary.length, ignoredClientOverrides });
+    if (advice.spokenSummary) {
+      void queueCondensedDeviceReply(verifiedUid, advice.spokenSummary, {
+        source: 'crop_advice',
+        priority: 'normal',
+      });
+    }
+
+    writeEvent({
+      type: 'done',
+      safety: { allowed: true, category: 'safe' },
+      intent: 'explain' as ReplyIntent,
+      advice,
+    });
+    res.end();
+  } catch (err) {
+    const info = getApiErrorInfo(err);
+    logAiUsage({ route: '/api/ai/crop-advice/stream', uid: verifiedUid, ip, status: info.status, outcome: 'error', latencyMs: Date.now() - startMs, ignoredClientOverrides });
+    if (res.headersSent) {
+      writeEvent({ type: 'error', status: info.status, error: info.message });
+      res.end();
+    } else {
+      res.status(info.status).json({ error: info.message });
+    }
   }
 });
 
@@ -2451,8 +2850,26 @@ async function startServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+    });
+    // Vite 8 injects /@vite/client and unconditionally attempts a WebSocket connect
+    // even when hmr:false and ws:false. Keep all CSS/style helpers intact, only skip WS connect.
+    app.get('/@vite/client', async (_req: Request, res: Response, next) => {
+      try {
+        const transformed = await vite.transformRequest('/@vite/client');
+        if (!transformed?.code) {
+          next();
+          return;
+        }
+        const patched = transformed.code.replace(
+          'transport.connect(createHMRHandler(handleMessage));',
+          '/* HMR WebSocket disabled */'
+        );
+        res.type('application/javascript').send(patched);
+      } catch (err) {
+        next(err);
+      }
     });
     app.use(vite.middlewares);
   } else {
