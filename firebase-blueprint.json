@@ -16,10 +16,19 @@
         "landUnit": { "type": "string", "enum": ["acre", "hectare", "bigha"] },
         "bighaType": { "type": "string", "maxLength": 40 },
         "mainCrops": { "type": "array" },
-        "language": { "type": "string", "enum": ["hi", "en", "pa", "mai", "bho", "bgc"] },
+        "language": { "type": "string", "enum": ["hi", "en", "pa", "bn", "mr", "gu", "ta", "te", "kn", "ml", "or", "ur", "as", "mai", "bho", "bgc"] },
         "addressTerm": { "type": "string", "enum": ["bhai", "behen", "kisan_ji"] },
         "officerConsent": { "type": "boolean" },
         "replyCount": { "type": "number" },
+        "streakIntervalDays": { "type": "number", "enum": [1, 2, 3] },
+        "streakCount": { "type": "number" },
+        "longestStreak": { "type": "number" },
+        "lastSnapServerAt": { "type": "string", "maxLength": 40 },
+        "lastSnapBucket": { "type": "number" },
+        "streakStars": { "type": "array" },
+        "enhancedThemeUnlocked": { "type": "boolean" },
+        "enhancedThemeEnabled": { "type": "boolean" },
+        "streakReminderLastBucket": { "type": "string", "maxLength": 40 },
         "isDemo": { "type": "boolean" }
       },
       "required": ["uid", "phone", "name", "village", "pincode", "district", "state", "landArea", "landUnit", "mainCrops", "language", "addressTerm", "officerConsent", "replyCount"]
@@ -43,16 +52,43 @@
     },
     "CropCheck": {
       "title": "CropCheck",
-      "description": "Saved leaf check diagnosis and seeded remedy reference.",
+      "description": "Saved leaf check diagnosis and seeded remedy reference with crop and field logging.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "ownerId": { "type": "string", "maxLength": 128 },
         "crop": { "type": "string", "maxLength": 80 },
+        "fieldName": { "type": "string", "maxLength": 80 },
+        "identifiedCrop": { "type": "string", "maxLength": 60 },
+        "detectedCropKey": { "type": "string", "maxLength": 40 },
+        "sourceType": { "type": "string", "enum": ["photo", "daily_snap"] },
         "season": { "type": "string", "maxLength": 40 },
-        "createdAt": { "type": "string", "maxLength": 40 }
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["id", "ownerId", "crop", "season", "createdAt"]
+    },
+    "DailySnap": {
+      "title": "DailySnap",
+      "description": "Results and one small thumbnail from a live camera Daily Snap (video never stored).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "crop": { "type": "string", "maxLength": 80 },
+        "fieldName": { "type": "string", "maxLength": 80 },
+        "actionPromptId": { "type": "string", "maxLength": 40 },
+        "actionPromptLabel": { "type": "string", "maxLength": 120 },
+        "durationSec": { "type": "number" },
+        "frameCount": { "type": "number" },
+        "thumbnailDataUrl": { "type": "string", "maxLength": 80000 },
+        "serverTimeISO": { "type": "string", "maxLength": 40 },
+        "streakCredited": { "type": "boolean" },
+        "streakCountAfter": { "type": "number" },
+        "intervalDays": { "type": "number", "enum": [1, 2, 3] },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "crop", "fieldName", "actionPromptId", "actionPromptLabel", "durationSec", "frameCount", "thumbnailDataUrl", "serverTimeISO", "streakCredited", "streakCountAfter", "intervalDays", "createdAt"]
     },
     "LossReport": {
       "title": "LossReport",
@@ -125,15 +161,49 @@
         "acknowledgedByOfficer": { "type": "boolean" }
       },
       "required": ["id", "farmerUid", "farmerName", "farmerPhone", "village", "district", "state", "pincode", "crop", "status", "officerNote", "lastOfficerMessage", "acknowledgedByOfficer"]
+    },
+    "OfficerRequest": {
+      "title": "OfficerRequest",
+      "description": "Farmer-initiated question to an allow-listed agriculture officer with explicit consent for optional photo and history sharing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "farmerUid": { "type": "string", "maxLength": 128 },
+        "farmerName": { "type": "string", "maxLength": 120 },
+        "farmerPhone": { "type": "string", "maxLength": 20 },
+        "village": { "type": "string", "maxLength": 120 },
+        "district": { "type": "string", "maxLength": 120 },
+        "state": { "type": "string", "maxLength": 120 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "crop": { "type": "string", "maxLength": 80 },
+        "fieldName": { "type": "string", "maxLength": 80 },
+        "question": { "type": "string", "maxLength": 1000 },
+        "sharePhoto": { "type": "boolean" },
+        "photoDataUrl": { "type": "string", "maxLength": 350000 },
+        "shareHistory": { "type": "boolean" },
+        "historySummary": { "type": "array" },
+        "consentGiven": { "type": "boolean" },
+        "consentAt": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["open", "replied", "closed"] },
+        "officerReply": { "type": "string", "maxLength": 2000 },
+        "repliedAt": { "type": "string", "maxLength": 40 },
+        "repliedByEmail": { "type": "string", "maxLength": 160 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "farmerUid", "farmerName", "farmerPhone", "village", "district", "state", "pincode", "crop", "fieldName", "question", "sharePhoto", "shareHistory", "historySummary", "consentGiven", "consentAt", "status", "officerReply", "repliedAt", "repliedByEmail", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/farmers/{uid}": { "schema": "FarmerProfile", "description": "Private farmer profile documents." },
     "/farmers/{uid}/diary/{entryId}": { "schema": "DiaryEntry", "description": "Private farmer diary timeline." },
     "/farmers/{uid}/cropChecks/{checkId}": { "schema": "CropCheck", "description": "Private leaf photo check results." },
+    "/farmers/{uid}/dailySnaps/{snapId}": { "schema": "DailySnap", "description": "Private live-camera Daily Snap results and small thumbnail." },
     "/farmers/{uid}/lossReports/{reportId}": { "schema": "LossReport", "description": "Private farmer loss reports." },
     "/farmers/{uid}/notifications/{notifId}": { "schema": "AppNotification", "description": "Farmer in-app notifications." },
     "/neighbourhoodSignals/{signalId}": { "schema": "NeighbourhoodSignal", "description": "Anonymised coarse location crop problem signals." },
-    "/officerAlerts/{alertId}": { "schema": "OfficerAlert", "description": "Allow-listed officer alerts." }
+    "/officerAlerts/{alertId}": { "schema": "OfficerAlert", "description": "Allow-listed officer alerts." },
+    "/officerRequests/{requestId}": { "schema": "OfficerRequest", "description": "Consented Ask an Officer questions and replies." }
   }
 }

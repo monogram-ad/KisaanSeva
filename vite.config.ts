@@ -37,7 +37,7 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,svg,woff,woff2}'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/avatar\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/avatar\//, /^\/demo-video\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -88,7 +88,39 @@ export default defineConfig(() => {
           }
         },
       },
+      // Copy small public/ assets (like icon.svg) into dist/ WITHOUT duplicating
+      // the 98 MB public/avatar/*.mp4 clips (served directly from public/avatar/).
+      {
+        name: 'copy-public-without-avatar',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const publicDir = path.resolve(__dirname, 'public');
+          const distDir = path.resolve(__dirname, 'dist');
+          if (!fs.existsSync(distDir) || !fs.existsSync(publicDir)) {
+            return;
+          }
+          for (const entry of fs.readdirSync(publicDir)) {
+            if (entry === 'avatar' || entry === 'demo') continue;
+            fs.cpSync(path.join(publicDir, entry), path.join(distDir, entry), {
+              recursive: true,
+              force: true,
+            });
+          }
+          for (const dirName of ['avatar', 'demo']) {
+            const staleDir = path.join(distDir, dirName);
+            if (fs.existsSync(staleDir)) {
+              fs.rmSync(staleDir, {recursive: true, force: true});
+            }
+          }
+        },
+      },
     ],
+    build: {
+      copyPublicDir: false,
+    },
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
     },

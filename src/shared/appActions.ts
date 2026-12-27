@@ -207,7 +207,7 @@ export function validateModelFunctionCall(
 
   if (action.name === 'logout') {
     requiresConfirmation = true;
-    confirmationPrompt = 'Do you want to sign out of Kisan Mitra?';
+    confirmationPrompt = 'Do you want to sign out of Avni (Kisan Mitra)?';
   } else if (action.name === 'submit_form' && action.args.form === 'loss_report') {
     requiresConfirmation = true;
     confirmationPrompt = 'Please confirm before reviewing and submitting your crop loss report.';

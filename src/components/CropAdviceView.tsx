@@ -72,6 +72,10 @@ export function CropAdviceView({
 
   const handleSubmit = async () => {
     setErrorMsg('');
+    if (profile.isDemo) {
+      setErrorMsg('DEMO MODE: Crop advice AI calls require a real signed-in farmer account. Exit Demo Mode to run live advice.');
+      return;
+    }
     if (!isOnline) {
       setErrorMsg('You are offline. Crop advice needs internet to run; please retry when connected.');
       return;

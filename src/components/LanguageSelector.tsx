@@ -152,8 +152,8 @@ export function LanguageSelector({
                 )}
               </div>
               <div className="text-start">
-                <h1 className="text-3xl text-[var(--kb-primary)] leading-tight">Kisan Mitra</h1>
-                <p className="text-base text-[var(--kb-text-muted)] mt-1">{t(selected, 'chooseLanguage')}</p>
+                <h1 className="text-3xl text-[var(--kb-primary)] leading-tight">Avni</h1>
+                <p className="text-base text-[var(--kb-text-muted)] mt-0.5">{t(selected, 'chooseLanguage')}</p>
               </div>
             </div>
             {theme && onToggleTheme && <ThemeToggle theme={theme} onToggle={onToggleTheme} />}

@@ -20,6 +20,7 @@ import {
   RefreshCw,
   AlertTriangle,
   Loader2,
+  MessageSquare,
 } from 'lucide-react';
 import {
   auth,
@@ -30,7 +31,7 @@ import {
   OperationType,
 } from '../lib/firebase.ts';
 import { coarsenCoordinate, computeDistressFromFactors, getCurrentIndianSeason } from '../shared/distressConfig.ts';
-import type { AlertStatus, OfficerAlert } from '../shared/types.ts';
+import type { AlertStatus, OfficerAlert, OfficerRequest } from '../shared/types.ts';
 import { useTheme } from '../lib/useTheme.ts';
 import { ThemeToggle } from './ThemeToggle.tsx';
 
@@ -38,8 +39,12 @@ export function LocalGovtPage() {
   const { theme, toggleTheme } = useTheme();
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [officerTab, setOfficerTab] = useState<'alerts' | 'questions'>('alerts');
   const [alerts, setAlerts] = useState<OfficerAlert[]>([]);
   const [selected, setSelected] = useState<OfficerAlert | null>(null);
+  const [requests, setRequests] = useState<OfficerRequest[]>([]);
+  const [selectedReq, setSelectedReq] = useState<OfficerRequest | null>(null);
+  const [replyInput, setReplyInput] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | AlertStatus>('all');
   const [noteInput, setNoteInput] = useState('');
   const [msgInput, setMsgInput] = useState('');
@@ -89,9 +94,27 @@ export function LocalGovtPage() {
     }
   };
 
+  const loadRequests = async () => {
+    if (!isAuthorizedOfficer) return;
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'officerRequests'), orderBy('createdAt', 'desc'), limit(100))
+      );
+      const list = snap.docs.map((d) => d.data() as OfficerRequest);
+      setRequests(list);
+      if (selectedReq) {
+        const refreshed = list.find((r) => r.id === selectedReq.id);
+        if (refreshed) setSelectedReq(refreshed);
+      }
+    } catch {
+      // Non-fatal; rules may not yet be deployed during preview
+    }
+  };
+
   useEffect(() => {
     if (authReady && isAuthorizedOfficer) {
       loadAlerts();
+      loadRequests();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, isAuthorizedOfficer]);
@@ -289,6 +312,52 @@ export function LocalGovtPage() {
     }
   };
 
+  const handleSendOfficerReply = async () => {
+    if (!selectedReq) return;
+    const text = replyInput.trim();
+    if (!text) {
+      setErrorMsg('Write a reply before sending to the farmer.');
+      return;
+    }
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    const now = new Date().toISOString();
+    try {
+      await updateDoc(doc(db, 'officerRequests', selectedReq.id), {
+        status: 'replied',
+        officerReply: text,
+        repliedAt: now,
+        repliedByEmail: user?.email || OFFICER_ALLOWLIST_EMAIL,
+        updatedAt: now,
+      });
+
+      // Deliver live notification to real (non-demo) farmer account
+      if (!selectedReq.isDemo && selectedReq.farmerUid && !selectedReq.farmerUid.startsWith('demo_')) {
+        const nid = `notif_reply_${Date.now()}`;
+        await setDoc(doc(db, 'farmers', selectedReq.farmerUid, 'notifications', nid), {
+          id: nid,
+          ownerId: selectedReq.farmerUid,
+          type: 'action',
+          title: `Officer replied: ${selectedReq.crop} (${selectedReq.fieldName})`,
+          body: text,
+          spokenText: `Agriculture officer replied about your ${selectedReq.crop} in ${selectedReq.fieldName}: ${text}`,
+          read: false,
+          source: 'officer_reply',
+          createdAt: now,
+        });
+      }
+
+      setReplyInput('');
+      setStatusMsg(`Reply sent to ${selectedReq.farmerName} and notification queued.`);
+      await loadRequests();
+    } catch {
+      setErrorMsg('Could not send officer reply. Check Firestore rules and retry.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[var(--kb-bg)] flex items-center justify-center">
@@ -396,6 +465,158 @@ export function LocalGovtPage() {
           </div>
         )}
 
+        {/* Top Console Mode Switcher: Alerts vs Farmer Questions */}
+        <div className="flex flex-wrap gap-2 border-b border-[var(--kb-border)] pb-3">
+          <button
+            type="button"
+            onClick={() => setOfficerTab('alerts')}
+            className={`min-h-[48px] px-4 rounded-[6px] text-base font-bold border inline-flex items-center gap-2 ${
+              officerTab === 'alerts'
+                ? 'bg-[var(--kb-primary)] text-[var(--kb-primary-ink)] border-[var(--kb-primary)]'
+                : 'bg-[var(--kb-surface)] text-[var(--kb-text)] border-[var(--kb-border)]'
+            }`}
+          >
+            <AlertTriangle className="w-4 h-4" />
+            <span>Alerts ({alerts.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOfficerTab('questions');
+              loadRequests();
+            }}
+            className={`min-h-[48px] px-4 rounded-[6px] text-base font-bold border inline-flex items-center gap-2 ${
+              officerTab === 'questions'
+                ? 'bg-[var(--kb-primary)] text-[var(--kb-primary-ink)] border-[var(--kb-primary)]'
+                : 'bg-[var(--kb-surface)] text-[var(--kb-text)] border-[var(--kb-border)]'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>Farmer Questions ({requests.filter((r) => r.status === 'open').length} open)</span>
+          </button>
+        </div>
+
+        {officerTab === 'questions' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="lg:col-span-2 kb-card overflow-hidden">
+              <div className="px-4 py-3 bg-[var(--kb-surface-alt)] border-b border-[var(--kb-border)] flex items-center justify-between">
+                <h2 className="text-lg font-bold text-[var(--kb-text)]">Consented farmer questions</h2>
+                <button
+                  type="button"
+                  onClick={loadRequests}
+                  className="min-h-[40px] px-3 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-surface)] text-sm font-bold inline-flex items-center gap-1"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Reload</span>
+                </button>
+              </div>
+              {requests.length === 0 ? (
+                <p className="p-6 text-base text-[var(--kb-text-muted)]">
+                  No farmer questions yet. When a farmer taps &ldquo;Ask an officer&rdquo; and gives explicit consent, their request appears here.
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--kb-border)]">
+                  {requests.map((req) => (
+                    <button
+                      key={req.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedReq(req);
+                        setReplyInput(req.officerReply || '');
+                      }}
+                      className={`w-full p-4 text-left hover:bg-[var(--kb-surface-alt)]/60 transition-colors space-y-1 ${
+                        selectedReq?.id === req.id ? 'bg-[var(--kb-info-bg)]' : ''
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-[var(--kb-text)]">
+                          {req.farmerName} · {req.crop} ({req.fieldName})
+                        </span>
+                        <span className="text-xs font-bold uppercase px-2 py-0.5 rounded-[4px] border border-[var(--kb-border)] bg-[var(--kb-bg)]">
+                          {req.status}
+                        </span>
+                      </div>
+                      <p className="text-sm text-[var(--kb-text)] line-clamp-2">{req.question}</p>
+                      <p className="text-xs text-[var(--kb-text-muted)] tabular-nums">
+                        {req.village}, {req.district} · {req.sharePhoto ? 'Photo shared' : 'No photo'} ·{' '}
+                        {req.shareHistory ? `${req.historySummary?.length || 0} history rows` : 'No history'} ·{' '}
+                        {req.createdAt.slice(0, 16).replace('T', ' ')}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="kb-card p-5 space-y-3">
+              <h2 className="text-xl text-[var(--kb-primary)]">Reply to farmer</h2>
+              {!selectedReq ? (
+                <p className="text-base text-[var(--kb-text-muted)]">
+                  Select a farmer question on the left to review consented details and send a reply notification.
+                </p>
+              ) : (
+                <div className="space-y-3 text-base">
+                  <div>
+                    <p className="font-bold text-[var(--kb-text)]">{selectedReq.farmerName}</p>
+                    <p className="text-sm text-[var(--kb-text-muted)] tabular-nums">
+                      {selectedReq.farmerPhone} · {selectedReq.village}, {selectedReq.district}
+                    </p>
+                    <p className="text-xs font-semibold text-[var(--kb-ok)] mt-1">
+                      Consent recorded: {selectedReq.consentAt.slice(0, 16).replace('T', ' ')}
+                    </p>
+                  </div>
+
+                  <div className="bg-[var(--kb-bg)] border border-[var(--kb-border)] rounded-[6px] p-3">
+                    <p className="text-xs font-bold uppercase text-[var(--kb-text-muted)] mb-1">Question</p>
+                    <p className="text-sm text-[var(--kb-text)]">{selectedReq.question}</p>
+                  </div>
+
+                  {selectedReq.sharePhoto && selectedReq.photoDataUrl && (
+                    <img
+                      src={selectedReq.photoDataUrl}
+                      alt="Farmer shared leaf photo"
+                      className="w-full max-h-56 object-contain rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)]"
+                    />
+                  )}
+
+                  {selectedReq.shareHistory && selectedReq.historySummary?.length > 0 && (
+                    <div className="bg-[var(--kb-bg)] border border-[var(--kb-border)] rounded-[6px] p-3 space-y-1">
+                      <p className="text-xs font-bold uppercase text-[var(--kb-text-muted)]">
+                        Shared history ({selectedReq.historySummary.length})
+                      </p>
+                      {selectedReq.historySummary.map((h, i) => (
+                        <p key={i} className="text-xs text-[var(--kb-text)] tabular-nums">
+                          {h.dateISO} · {h.fieldName} ({h.crop}): {h.status}
+                          {h.disease ? ` — ${h.disease} (${h.severity})` : ''}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+
+                  <textarea
+                    rows={4}
+                    maxLength={2000}
+                    value={replyInput}
+                    onChange={(e) => setReplyInput(e.target.value)}
+                    placeholder="Write clear guidance for the farmer (they will receive a live notification)…"
+                    className="w-full p-3 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-base text-[var(--kb-text)]"
+                  />
+
+                  <button
+                    type="button"
+                    disabled={busy || !replyInput.trim()}
+                    onClick={handleSendOfficerReply}
+                    className="w-full min-h-[48px] rounded-[6px] bg-[var(--kb-primary)] hover:bg-[var(--kb-primary-hover)] text-[var(--kb-primary-ink)] font-bold text-base inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>Send reply & notify farmer</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+        <>
         {/* Filters */}
         <div className="flex flex-wrap gap-2">
           {(['all', 'new', 'verified', 'resolved'] as const).map((st) => (
@@ -547,6 +768,8 @@ export function LocalGovtPage() {
             </tbody>
           </table>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

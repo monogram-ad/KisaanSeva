@@ -167,7 +167,7 @@ export function LossReportModal({
     onAvatarState('ask');
     const displayCrop = getDisplayCropLabel(crop, language);
     const baseReadback = `Please confirm your loss report: ${displayCrop}, sown area ${sownNum} ${unit}, area lost ${lostNum} ${unit}, cause ${cause.replace(/_/g, ' ')}, distress score ${breakdown.score} out of 100.`;
-    if (language !== 'en' && isOnline) {
+    if (language !== 'en' && isOnline && !profile.isDemo) {
       try {
         const resp = await aiFetch('/api/ai/translate', {
           method: 'POST',
@@ -229,8 +229,17 @@ export function LossReportModal({
       alertSentToOfficer: canSendOfficerAlert,
       ...(alertBlockedReason ? { alertBlockedReason } : {}),
       ...(profile.location ? { confirmedLocation: profile.location } : {}),
+      ...(profile.isDemo ? { isDemo: true } : {}),
       createdAt: now,
     };
+
+    if (profile.isDemo) {
+      setBusy(false);
+      onSaved({ ...report, alertSentToOfficer: false, alertBlockedReason: 'DEMO MODE: Saved locally only; real officers were not alerted.' }, false);
+      onAvatarState('happy');
+      onClose();
+      return;
+    }
 
     if (!isOnline) {
       await enqueueOfflineAction('loss_report', report as unknown as Record<string, unknown>);

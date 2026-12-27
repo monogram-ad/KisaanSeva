@@ -28,6 +28,7 @@ interface AuthScreenProps {
   onSpeak: (text: string) => void;
   isNarrowScreen: boolean;
   isBubbleMode?: boolean;
+  onEnterDemo?: () => void;
 }
 
 const CROP_CHOICES = ['wheat', 'rice', 'tomato', 'potato', 'cotton', 'mustard', 'maize', 'sugarcane'];
@@ -40,6 +41,7 @@ export function AuthScreen({
   onSpeak,
   isNarrowScreen,
   isBubbleMode = false,
+  onEnterDemo,
 }: AuthScreenProps) {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [phone, setPhone] = useState('');
@@ -621,6 +623,21 @@ export function AuthScreen({
           {busy && <Loader2 className="w-5 h-5 animate-spin" />}
           <span>{mode === 'login' ? t(language, 'signInBtn') : t(language, 'createAccountBtn')}</span>
         </button>
+
+        {onEnterDemo && (
+          <div className="pt-2 border-t border-[var(--kb-border)] space-y-1.5">
+            <button
+              type="button"
+              onClick={onEnterDemo}
+              className="w-full min-h-[48px] rounded-[6px] bg-[var(--kb-warn-bg)] hover:bg-[var(--kb-surface-alt)] border border-[var(--kb-accent)] text-[var(--kb-text)] text-base font-bold transition-colors"
+            >
+              Try Demo Mode (fictional data — no login needed)
+            </button>
+            <p className="text-xs text-[var(--kb-text-muted)]">
+              Includes a sample leaf, 7-day streak, field timeline, and demo officer alert. Never touches real records.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Readback confirmation sheet before saving signup profile */}

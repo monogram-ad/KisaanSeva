@@ -43,8 +43,11 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'phone', 'name', 'village', 'pincode', 'district', 'state',
           'landArea', 'landUnit', 'bighaType', 'mainCrops', 'language', 'addressTerm',
-          'officerConsent', 'officerConsentAt', 'location', 'replyCount', 'isDemo',
-          'createdAt', 'updatedAt'
+          'officerConsent', 'officerConsentAt', 'location', 'replyCount',
+          'streakIntervalDays', 'streakCount', 'longestStreak', 'lastSnapServerAt',
+          'lastSnapBucket', 'streakStars', 'enhancedThemeUnlocked',
+          'enhancedThemeEnabled', 'streakReminderLastBucket',
+          'isDemo', 'createdAt', 'updatedAt'
         ])
         && data.uid == uid
         && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20
@@ -58,10 +61,19 @@ service cloud.firestore {
         && (!('bighaType' in data) || (data.bighaType is string && data.bighaType.size() <= 40))
         && data.mainCrops is list && data.mainCrops.size() <= 15
         && (data.mainCrops.size() == 0 || data.mainCrops[0] is string)
-        && data.language in ['hi', 'en', 'pa', 'mai', 'bho', 'bgc']
+        && data.language in ['hi', 'en', 'pa', 'bn', 'mr', 'gu', 'ta', 'te', 'kn', 'ml', 'or', 'ur', 'as', 'mai', 'bho', 'bgc']
         && data.addressTerm in ['bhai', 'behen', 'kisan_ji']
         && data.officerConsent is bool
         && data.replyCount is number && data.replyCount >= 0 && data.replyCount <= 1000000
+        && (!('streakIntervalDays' in data) || data.streakIntervalDays in [1, 2, 3])
+        && (!('streakCount' in data) || (data.streakCount is number && data.streakCount >= 0 && data.streakCount <= 100000))
+        && (!('longestStreak' in data) || (data.longestStreak is number && data.longestStreak >= 0 && data.longestStreak <= 100000))
+        && (!('lastSnapServerAt' in data) || (data.lastSnapServerAt is string && data.lastSnapServerAt.size() <= 40))
+        && (!('lastSnapBucket' in data) || data.lastSnapBucket is number)
+        && (!('streakStars' in data) || (data.streakStars is list && data.streakStars.size() <= 10))
+        && (!('enhancedThemeUnlocked' in data) || data.enhancedThemeUnlocked is bool)
+        && (!('enhancedThemeEnabled' in data) || data.enhancedThemeEnabled is bool)
+        && (!('streakReminderLastBucket' in data) || (data.streakReminderLastBucket is string && data.streakReminderLastBucket.size() <= 40))
         && (!('isDemo' in data) || data.isDemo is bool);
     }
 
@@ -90,16 +102,50 @@ service cloud.firestore {
     function isValidCropCheck(data, uid) {
       return data.keys().hasAll(['id', 'ownerId', 'crop', 'photoDataUrl', 'analysis', 'season', 'createdAt'])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'crop', 'photoDataUrl', 'previousPhotoId', 'previousPhotoDataUrl',
-          'analysis', 'remedy', 'followUpDueAt', 'season', 'createdAt'
+          'id', 'ownerId', 'crop', 'fieldName', 'identifiedCrop', 'detectedCropKey', 'sourceType',
+          'photoDataUrl', 'previousPhotoId', 'previousPhotoDataUrl',
+          'analysis', 'remedy', 'followUpDueAt', 'season', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.ownerId == uid
         && data.crop is string && data.crop.size() <= 80
+        && (!('fieldName' in data) || (data.fieldName is string && data.fieldName.size() <= 80))
+        && (!('identifiedCrop' in data) || (data.identifiedCrop is string && data.identifiedCrop.size() <= 60))
+        && (!('detectedCropKey' in data) || (data.detectedCropKey is string && data.detectedCropKey.size() <= 40))
+        && (!('sourceType' in data) || data.sourceType in ['photo', 'daily_snap'])
         && data.season is string && data.season.size() <= 40
         && data.photoDataUrl is string && data.photoDataUrl.size() <= 350000
         && (!('previousPhotoDataUrl' in data) || (data.previousPhotoDataUrl is string && data.previousPhotoDataUrl.size() <= 350000))
         && data.analysis is map
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidDailySnap(data, uid) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'crop', 'fieldName', 'actionPromptId', 'actionPromptLabel',
+          'durationSec', 'frameCount', 'thumbnailDataUrl', 'analysis', 'serverTimeISO',
+          'streakCredited', 'streakCountAfter', 'intervalDays', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'crop', 'fieldName', 'actionPromptId', 'actionPromptLabel',
+          'durationSec', 'frameCount', 'thumbnailDataUrl', 'analysis', 'remedy', 'gps',
+          'serverTimeISO', 'streakCredited', 'streakCountAfter', 'intervalDays', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId == uid
+        && data.crop is string && data.crop.size() <= 80
+        && data.fieldName is string && data.fieldName.size() <= 80
+        && data.actionPromptId is string && data.actionPromptId.size() <= 40
+        && data.actionPromptLabel is string && data.actionPromptLabel.size() <= 120
+        && data.durationSec is number && data.durationSec >= 4.0 && data.durationSec <= 12.0
+        && data.frameCount is number && data.frameCount >= 3 && data.frameCount <= 6
+        && data.thumbnailDataUrl is string && data.thumbnailDataUrl.size() <= 80000
+        && data.analysis is map
+        && data.serverTimeISO is string && data.serverTimeISO.size() <= 40
+        && data.streakCredited is bool
+        && data.streakCountAfter is number && data.streakCountAfter >= 0 && data.streakCountAfter <= 100000
+        && data.intervalDays in [1, 2, 3]
         && data.createdAt is string && data.createdAt.size() <= 40;
     }
 
@@ -194,6 +240,47 @@ service cloud.firestore {
         && data.acknowledgedByOfficer is bool;
     }
 
+    function isValidOfficerRequest(data) {
+      return data.keys().hasAll([
+          'id', 'farmerUid', 'farmerName', 'farmerPhone', 'village', 'district', 'state', 'pincode',
+          'crop', 'fieldName', 'question', 'sharePhoto', 'shareHistory', 'historySummary',
+          'consentGiven', 'consentAt', 'status', 'officerReply', 'repliedAt', 'repliedByEmail',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'farmerUid', 'farmerName', 'farmerPhone', 'village', 'district', 'state', 'pincode',
+          'crop', 'fieldName', 'question', 'sharePhoto', 'photoDataUrl', 'shareHistory',
+          'historySummary', 'consentGiven', 'consentAt', 'status', 'officerReply', 'repliedAt',
+          'repliedByEmail', 'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.farmerUid is string && data.farmerUid.size() > 0 && data.farmerUid.size() <= 128
+        && data.farmerName is string && data.farmerName.size() <= 120
+        && data.farmerPhone is string && data.farmerPhone.size() <= 20
+        && data.village is string && data.village.size() <= 120
+        && data.district is string && data.district.size() <= 120
+        && data.state is string && data.state.size() <= 120
+        && data.pincode is string && data.pincode.size() <= 10
+        && data.crop is string && data.crop.size() <= 80
+        && data.fieldName is string && data.fieldName.size() <= 80
+        && data.question is string && data.question.size() >= 5 && data.question.size() <= 1000
+        && data.sharePhoto is bool
+        && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 350000))
+        && (data.sharePhoto == true || !('photoDataUrl' in data) || data.photoDataUrl == '')
+        && data.shareHistory is bool
+        && data.historySummary is list && data.historySummary.size() <= 10
+        && (data.shareHistory == true || data.historySummary.size() == 0)
+        && data.consentGiven == true
+        && data.consentAt is string && data.consentAt.size() <= 40
+        && data.status in ['open', 'replied', 'closed']
+        && data.officerReply is string && data.officerReply.size() <= 2000
+        && data.repliedAt is string && data.repliedAt.size() <= 40
+        && data.repliedByEmail is string && data.repliedByEmail.size() <= 160
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
     // Connection test probe
     match /test/connection {
       allow get: if true;
@@ -213,10 +300,15 @@ service cloud.firestore {
         && isValidFarmerProfile(incoming(), uid)
         && incoming().uid == existing().uid
         && incoming().phone == existing().phone
+        && (!('enhancedThemeUnlocked' in existing()) || existing().enhancedThemeUnlocked != true || incoming().enhancedThemeUnlocked == true)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'village', 'pincode', 'district', 'state', 'landArea', 'landUnit',
           'bighaType', 'mainCrops', 'language', 'addressTerm', 'officerConsent',
-          'officerConsentAt', 'location', 'replyCount', 'updatedAt'
+          'officerConsentAt', 'location', 'replyCount',
+          'streakIntervalDays', 'streakCount', 'longestStreak', 'lastSnapServerAt',
+          'lastSnapBucket', 'streakStars', 'enhancedThemeUnlocked',
+          'enhancedThemeEnabled', 'streakReminderLastBucket',
+          'updatedAt'
         ]);
       allow delete: if false;
       allow list: if isOfficer();
@@ -235,8 +327,19 @@ service cloud.firestore {
         allow get: if isValidId(uid) && isValidId(checkId) && isOwner(uid);
         allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(checkId) && isOwner(uid) && isValidCropCheck(incoming(), uid);
-        allow update: if false;
+        allow update: if isValidId(uid) && isValidId(checkId) && isOwner(uid)
+          && isValidCropCheck(incoming(), uid)
+          && incoming().ownerId == existing().ownerId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['crop', 'fieldName', 'remedy', 'updatedAt']);
         allow delete: if isValidId(uid) && isValidId(checkId) && isOwner(uid);
+      }
+
+      match /dailySnaps/{snapId} {
+        allow get: if isValidId(uid) && isValidId(snapId) && isOwner(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(snapId) && isOwner(uid) && isValidDailySnap(incoming(), uid);
+        allow update: if false;
+        allow delete: if isValidId(uid) && isValidId(snapId) && isOwner(uid);
       }
 
       match /lossReports/{reportId} {
@@ -282,6 +385,31 @@ service cloud.firestore {
           'status', 'officerNote', 'lastOfficerMessage', 'acknowledgedByOfficer', 'updatedAt'
         ]);
       allow delete: if isValidId(alertId) && isOfficer();
+    }
+
+    // Farmer "Ask an officer" requests: strict explicit consent, owner creates/reads own, only verified officers list all and reply
+    match /officerRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn()
+        && (existing().farmerUid == request.auth.uid || isOfficer());
+      allow list: if isSignedIn()
+        && (isOfficer() || resource.data.farmerUid == request.auth.uid);
+      allow create: if isValidId(requestId) && isSignedIn()
+        && isValidOfficerRequest(incoming())
+        && incoming().farmerUid == request.auth.uid
+        && incoming().consentGiven == true
+        && incoming().status == 'open'
+        && incoming().officerReply == ''
+        && (!('isDemo' in incoming()) || incoming().isDemo == false);
+      allow update: if isValidId(requestId) && isOfficer()
+        && isValidOfficerRequest(incoming())
+        && incoming().farmerUid == existing().farmerUid
+        && incoming().consentGiven == existing().consentGiven
+        && incoming().sharePhoto == existing().sharePhoto
+        && incoming().shareHistory == existing().shareHistory
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'officerReply', 'repliedAt', 'repliedByEmail', 'updatedAt'
+        ]);
+      allow delete: if isValidId(requestId) && isOfficer();
     }
   }
 }

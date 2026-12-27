@@ -16,7 +16,7 @@ export class ErrorBoundary extends Component<Props, State> {
   static getDerivedStateFromError(error: Error): State {
     return {
       hasError: true,
-      message: error.message || 'Something went wrong in Kisan Mitra.',
+      message: error.message || 'Something went wrong in Avni (Kisan Mitra).',
     };
   }
 

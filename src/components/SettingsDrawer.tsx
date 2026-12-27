@@ -1,7 +1,15 @@
-import { X, LogOut, Volume2, VolumeX, Download, RefreshCw } from 'lucide-react';
+import { X, LogOut, Volume2, VolumeX, Download, RefreshCw, Star, Palette } from 'lucide-react';
 import { LANGUAGE_OPTIONS, t } from '../i18n/translations.ts';
 import type { AddressTerm, FarmerProfile, LanguageCode } from '../shared/types.ts';
 import type { SpeechSpeed } from '../shared/appActions.ts';
+import {
+  ENHANCED_THEME_UNLOCK_STREAK,
+  getEarnedStars,
+  normalizeStreakInterval,
+  STREAK_STAR_MILESTONES,
+  type StreakIntervalDays,
+} from '../shared/snapAndStreak.ts';
+import { DeviceLinkPanel } from './DeviceLinkPanel.tsx';
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -12,6 +20,10 @@ interface SettingsDrawerProps {
   speechSpeed: SpeechSpeed;
   isOnline: boolean;
   pendingSyncCount: number;
+  enhancedThemeUnlocked: boolean;
+  enhancedThemeEnabled: boolean;
+  onToggleEnhancedTheme: (enabled: boolean) => void;
+  onChangeStreakInterval: (days: StreakIntervalDays) => void;
   onSyncNow: () => void;
   onChangeLanguage: (lang: LanguageCode) => void;
   onChangeAddressTerm: (term: AddressTerm) => void;
@@ -32,6 +44,10 @@ export function SettingsDrawer({
   speechSpeed,
   isOnline,
   pendingSyncCount,
+  enhancedThemeUnlocked,
+  enhancedThemeEnabled,
+  onToggleEnhancedTheme,
+  onChangeStreakInterval,
   onSyncNow,
   onChangeLanguage,
   onChangeAddressTerm,
@@ -43,6 +59,11 @@ export function SettingsDrawer({
   onInstallPwa,
 }: SettingsDrawerProps) {
   if (!open) return null;
+
+  const intervalDays = normalizeStreakInterval(profile.streakIntervalDays ?? 1);
+  const streakCount = profile.streakCount ?? 0;
+  const longestStreak = profile.longestStreak ?? streakCount;
+  const earnedStars = getEarnedStars(Math.max(streakCount, longestStreak));
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -68,6 +89,82 @@ export function SettingsDrawer({
           <p className="text-[var(--kb-text-muted)] tabular-nums">
             {profile.phone} · {profile.landArea} {profile.landUnit}
           </p>
+        </div>
+
+        {/* Daily Snap Streak Interval & Stars */}
+        <div className="space-y-2.5 border-t border-[var(--kb-border)] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="block text-base font-bold text-[var(--kb-text)]">
+              Daily Snap streak interval
+            </label>
+            <span className="text-sm font-semibold text-[var(--kb-text-muted)] tabular-nums">
+              Current: {streakCount} · Best: {longestStreak}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {([1, 2, 3] as const).map((days) => (
+              <button
+                key={days}
+                type="button"
+                onClick={() => onChangeStreakInterval(days)}
+                className={`min-h-[48px] px-2 rounded-[6px] text-base font-semibold border transition-colors ${
+                  intervalDays === days
+                    ? 'bg-[var(--kb-primary)] text-[var(--kb-primary-ink)] border-[var(--kb-primary)]'
+                    : 'bg-[var(--kb-bg)] text-[var(--kb-text)] border-[var(--kb-border)]'
+                }`}
+              >
+                Every {days} {days === 1 ? 'day' : 'days'}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {STREAK_STAR_MILESTONES.map((m) => {
+              const hasStar = earnedStars.includes(m);
+              return (
+                <span
+                  key={m}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-[4px] border text-xs font-bold tabular-nums ${
+                    hasStar
+                      ? 'bg-[var(--kb-accent)] text-[var(--kb-accent-ink)] border-[var(--kb-accent)]'
+                      : 'bg-[var(--kb-bg)] text-[var(--kb-text-muted)] border-[var(--kb-border)]'
+                  }`}
+                >
+                  <Star className="w-3.5 h-3.5" />
+                  <span>{m} check-ins</span>
+                </span>
+              );
+            })}
+          </div>
+          <p className="text-xs text-[var(--kb-text-muted)]">
+            One credit per interval using server time. Streaks never affect urgent alerts or help.
+          </p>
+        </div>
+
+        {/* Enhanced Theme (permanently unlocked at 15 check-ins, Light & Dark versions) */}
+        <div className="bg-[var(--kb-surface-alt)] border border-[var(--kb-border)] rounded-[6px] p-3.5 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-base font-bold text-[var(--kb-text)] flex items-center gap-1.5">
+              <Palette className="w-4 h-4 text-[var(--kb-primary)] shrink-0" />
+              <span>Enhanced Bahi Theme</span>
+            </p>
+            <p className="text-xs text-[var(--kb-text-muted)]">
+              {enhancedThemeUnlocked
+                ? 'Permanently unlocked! Works in both Light and Dark modes.'
+                : `Unlocks permanently at ${ENHANCED_THEME_UNLOCK_STREAK} check-ins (${Math.max(0, ENHANCED_THEME_UNLOCK_STREAK - Math.max(streakCount, longestStreak))} to go).`}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!enhancedThemeUnlocked}
+            onClick={() => onToggleEnhancedTheme(!enhancedThemeEnabled)}
+            className={`min-h-[48px] px-3.5 rounded-[6px] border text-sm font-bold shrink-0 disabled:opacity-50 ${
+              enhancedThemeUnlocked && enhancedThemeEnabled
+                ? 'bg-[var(--kb-accent)] text-[var(--kb-accent-ink)] border-[var(--kb-accent)]'
+                : 'bg-[var(--kb-surface)] text-[var(--kb-text)] border-[var(--kb-border)]'
+            }`}
+          >
+            {enhancedThemeUnlocked ? (enhancedThemeEnabled ? 'On' : 'Off') : 'Locked'}
+          </button>
         </div>
 
         {/* Preferred address term (ONLY among the 3 locked options) */}
@@ -168,6 +265,9 @@ export function SettingsDrawer({
             </p>
           </div>
         </label>
+
+        {/* Avni Device (ESP32 small text screen) */}
+        <DeviceLinkPanel isOnline={isOnline} isDemo={profile.isDemo} />
 
         {/* Sound & Sync */}
         <div className="flex flex-wrap gap-2">

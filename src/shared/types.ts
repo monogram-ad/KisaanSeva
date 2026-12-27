@@ -72,6 +72,15 @@ export interface FarmerProfile {
   officerConsentAt?: string;
   location?: ConfirmedLocation;
   replyCount: number;
+  streakIntervalDays?: 1 | 2 | 3;
+  streakCount?: number;
+  longestStreak?: number;
+  lastSnapServerAt?: string;
+  lastSnapBucket?: number;
+  streakStars?: number[];
+  enhancedThemeUnlocked?: boolean;
+  enhancedThemeEnabled?: boolean;
+  streakReminderLastBucket?: string;
   isDemo?: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -83,6 +92,8 @@ export type SeverityLevel = 'mild' | 'moderate' | 'severe' | 'unknown';
 export interface CropCheckAnalysis {
   isClearLeaf: boolean;
   notLeafReason?: string;
+  identifiedCrop?: string;
+  detectedCropKey?: string;
   healthy: boolean;
   likelyDisease: string;
   diseaseKey: string;
@@ -109,6 +120,10 @@ export interface CropCheckRecord {
   id: string;
   ownerId: string;
   crop: string;
+  fieldName?: string;
+  identifiedCrop?: string;
+  detectedCropKey?: string;
+  sourceType?: 'photo' | 'daily_snap';
   photoDataUrl: string;
   previousPhotoId?: string;
   previousPhotoDataUrl?: string;
@@ -116,6 +131,27 @@ export interface CropCheckRecord {
   remedy?: RemedyEntry | null;
   followUpDueAt?: string;
   season: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface DailySnapRecord {
+  id: string;
+  ownerId: string;
+  crop: string;
+  fieldName: string;
+  actionPromptId: string;
+  actionPromptLabel: string;
+  durationSec: number;
+  frameCount: number;
+  thumbnailDataUrl: string;
+  analysis: CropCheckAnalysis;
+  remedy?: RemedyEntry | null;
+  gps?: { lat: number; lng: number; accuracyM?: number };
+  serverTimeISO: string;
+  streakCredited: boolean;
+  streakCountAfter: number;
+  intervalDays: 1 | 2 | 3;
   createdAt: string;
 }
 
@@ -300,3 +336,46 @@ export interface QueuedAction {
   attempts: number;
   lastError?: string;
 }
+
+export type FieldHealthTrend = 'improving' | 'same' | 'worse' | 'unsure';
+
+export type OfficerRequestStatus = 'open' | 'replied' | 'closed';
+
+export interface OfficerRequestHistoryItem {
+  dateISO: string;
+  crop: string;
+  fieldName: string;
+  status: 'healthy' | 'issue' | 'unsure';
+  disease: string;
+  severity: SeverityLevel;
+}
+
+export interface OfficerRequest {
+  id: string;
+  farmerUid: string;
+  farmerName: string;
+  farmerPhone: string;
+  village: string;
+  district: string;
+  state: string;
+  pincode: string;
+  crop: string;
+  fieldName: string;
+  question: string;
+  sharePhoto: boolean;
+  photoDataUrl?: string;
+  shareHistory: boolean;
+  historySummary: OfficerRequestHistoryItem[];
+  consentGiven: boolean;
+  consentAt: string;
+  status: OfficerRequestStatus;
+  officerReply: string;
+  repliedAt: string;
+  repliedByEmail: string;
+  isDemo?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SpraySafetyStatus = 'ok_window' | 'caution' | 'do_not_spray' | 'check_needed';
+

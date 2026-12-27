@@ -133,9 +133,9 @@ export function AvatarStage({
   const switchingToRef = useRef<{ slot: 0 | 1; clip: AvatarState; timer: number | null } | null>(null);
   const gestureTimeoutRef = useRef<number | null>(null);
 
-  // Draggable floating bubble coordinates
-  const bubbleSize = isNarrowScreen ? 92 : 112;
-  const bubbleHeight = isNarrowScreen ? 116 : 148;
+  // Draggable floating bubble coordinates (exact 9:16 video + footer strip below)
+  const bubbleSize = isNarrowScreen ? 84 : 104;
+  const bubbleHeight = Math.round((bubbleSize * 16) / 9) + 28;
   const [bubblePos, setBubblePos] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 16, y: 84 };
     const isRtl = getLanguageDir(language) === 'rtl';
@@ -490,9 +490,11 @@ export function AvatarStage({
             onEnded={() => handleSlotEnded(slotIdx)}
             onError={() => {
               setFailedClips((prev) => ({ ...prev, [slot.clip]: true }));
-              // If the hidden slot failed, cancel waiting
+              // If the hidden slot failed, cancel waiting and report that file honestly
               if (switchingToRef.current?.slot === slotIdx) {
                 switchingToRef.current = null;
+                displayedClipRef.current = slot.clip;
+                setCurrentDisplayedClip(slot.clip);
               }
             }}
             style={{
@@ -518,6 +520,7 @@ export function AvatarStage({
         onPointerDown={onBubblePointerDown}
         onPointerMove={onBubblePointerMove}
         onPointerUp={onBubblePointerUp}
+        onPointerCancel={onBubblePointerUp}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -532,10 +535,12 @@ export function AvatarStage({
           touchAction: 'none',
           transition: dragStateRef.current?.moved ? 'none' : 'left 220ms ease, top 220ms ease',
         }}
-        className={`fixed z-40 rounded-[6px] overflow-hidden bg-[var(--kb-surface)] shadow-[var(--kb-shadow)] cursor-grab active:cursor-grabbing ${borderStyle}`}
+        className={`fixed z-40 flex flex-col rounded-[6px] overflow-hidden bg-[var(--kb-surface)] shadow-[var(--kb-shadow)] cursor-grab active:cursor-grabbing ${borderStyle}`}
       >
-        {videoSurface}
-        <div className="absolute bottom-0 inset-x-0 z-20 bg-[var(--kb-surface)]/95 border-t border-[var(--kb-border)] px-1.5 py-1 flex items-center justify-between gap-1">
+        <div className="relative w-full aspect-[9/16] shrink-0 overflow-hidden bg-[var(--kb-surface-alt)]">
+          {videoSurface}
+        </div>
+        <div className="shrink-0 h-[28px] bg-[var(--kb-surface)] border-t border-[var(--kb-border)] px-1.5 flex items-center justify-between gap-1">
           <span className="text-[11px] font-bold text-[var(--kb-text)] truncate">
             {isSpeaking ? 'Speaking' : STATE_LABELS[currentDisplayedClip].split(' ')[0]}
           </span>
@@ -545,68 +550,73 @@ export function AvatarStage({
     );
   }
 
-  // Large Portrait 9:16 Card (strictly <= 1080x1920 source dimensions)
+  // Large Portrait 9:16 Card (strictly <= 1080x1920 source dimensions; footer sits BELOW video)
   return (
     <div className="w-full flex flex-col gap-3">
       <div
         style={{
-          maxWidth: `min(100%, ${SOURCE_WIDTH}px)`,
-          maxHeight: `min(68vh, ${SOURCE_HEIGHT}px)`,
+          width: isNarrowScreen ? 'min(72vw, 240px, calc(54svh * 9 / 16))' : undefined,
         }}
-        className={`relative mx-auto w-full overflow-hidden bg-[var(--kb-surface-alt)] rounded-[6px] shadow-[var(--kb-shadow)] transition-all duration-200 ${borderStyle} ${
-          isNarrowScreen
-            ? 'max-w-[230px] h-[36svh] max-h-[42svh]'
-            : 'sm:max-w-[240px] lg:max-w-none aspect-[9/16]'
+        className={`mx-auto w-full flex flex-col overflow-hidden bg-[var(--kb-surface)] rounded-[6px] shadow-[var(--kb-shadow)] transition-all duration-200 ${borderStyle} ${
+          isNarrowScreen ? '' : 'sm:max-w-[240px] lg:max-w-none'
         }`}
       >
-        {videoSurface}
+        <div
+          style={{
+            maxWidth: `${SOURCE_WIDTH}px`,
+            maxHeight: `min(68vh, ${SOURCE_HEIGHT}px)`,
+          }}
+          className="relative w-full aspect-[9/16] overflow-hidden bg-[var(--kb-surface-alt)]"
+        >
+          {videoSurface}
 
-        {/* Minimize to bubble button when expanded over form/scroll */}
-        {shouldAutoCompact && (
-          <button
-            type="button"
-            onClick={() => setUserExpandedOverride(false)}
-            aria-label={t(language, 'minimizeAvatar')}
-            className="absolute top-2.5 right-2.5 z-30 min-h-[40px] min-w-[40px] px-2 rounded-[6px] bg-[var(--kb-surface)]/95 border border-[var(--kb-border)] text-[var(--kb-text)] inline-flex items-center justify-center gap-1 text-xs font-bold"
-          >
-            <Minimize2 className="w-4 h-4" />
-          </button>
-        )}
+          {/* Minimize to bubble button when expanded over form/scroll */}
+          {shouldAutoCompact && (
+            <button
+              type="button"
+              onClick={() => setUserExpandedOverride(false)}
+              aria-label={t(language, 'minimizeAvatar')}
+              className="absolute top-2.5 right-2.5 z-30 min-h-[40px] min-w-[40px] px-2 rounded-[6px] bg-[var(--kb-surface)]/95 border border-[var(--kb-border)] text-[var(--kb-text)] inline-flex items-center justify-center gap-1 text-xs font-bold"
+            >
+              <Minimize2 className="w-4 h-4" />
+            </button>
+          )}
 
-        {isPointing && !currentClipFailed && (
-          <div className="absolute bottom-16 left-3 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[var(--kb-primary)] text-[var(--kb-primary-ink)] text-sm font-semibold whitespace-nowrap">
-            {currentDisplayedClip === 'point_left' && <ArrowLeft className="w-4 h-4" />}
-            {currentDisplayedClip === 'point_right' && <ArrowRight className="w-4 h-4" />}
-            {currentDisplayedClip === 'point_down' && <ArrowDown className="w-4 h-4" />}
-            <span>
-              {pointingDirection === 'left' && !isNarrowScreen
-                ? 'Field on left'
-                : pointingDirection === 'right' && !isNarrowScreen
-                  ? 'Field on right'
-                  : 'Look below'}
-            </span>
-          </div>
-        )}
+          {isPointing && !currentClipFailed && (
+            <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[var(--kb-primary)] text-[var(--kb-primary-ink)] text-sm font-semibold whitespace-nowrap">
+              {currentDisplayedClip === 'point_left' && <ArrowLeft className="w-4 h-4" />}
+              {currentDisplayedClip === 'point_right' && <ArrowRight className="w-4 h-4" />}
+              {currentDisplayedClip === 'point_down' && <ArrowDown className="w-4 h-4" />}
+              <span>
+                {pointingDirection === 'left' && !isNarrowScreen
+                  ? 'Field on left'
+                  : pointingDirection === 'right' && !isNarrowScreen
+                    ? 'Field on right'
+                    : 'Look below'}
+              </span>
+            </div>
+          )}
 
-        {(isSpeaking || currentDisplayedClip === 'listen') && !currentClipFailed && (
-          <div className="absolute top-2.5 left-2.5 z-20 flex items-end gap-1 px-2 py-1.5 rounded-[6px] bg-[var(--kb-surface)] border border-[var(--kb-border)]">
-            {[0, 1, 2, 3].map((idx) => (
-              <span
-                key={idx}
-                className="w-1 rounded-[2px]"
-                style={{
-                  height: '14px',
-                  backgroundColor:
-                    currentDisplayedClip === 'listen' ? 'var(--kb-accent)' : 'var(--kb-primary)',
-                  animation: `km-sound-bar 0.7s ease-in-out ${idx * 0.12}s infinite`,
-                }}
-              />
-            ))}
-          </div>
-        )}
+          {(isSpeaking || currentDisplayedClip === 'listen') && !currentClipFailed && (
+            <div className="absolute top-2.5 left-2.5 z-20 flex items-end gap-1 px-2 py-1.5 rounded-[6px] bg-[var(--kb-surface)] border border-[var(--kb-border)]">
+              {[0, 1, 2, 3].map((idx) => (
+                <span
+                  key={idx}
+                  className="w-1 rounded-[2px]"
+                  style={{
+                    height: '14px',
+                    backgroundColor:
+                      currentDisplayedClip === 'listen' ? 'var(--kb-accent)' : 'var(--kb-primary)',
+                    animation: `km-sound-bar 0.7s ease-in-out ${idx * 0.12}s infinite`,
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
 
-        {/* Solid footer strip under video for crisp state readability */}
-        <div className="absolute bottom-0 inset-x-0 z-20 bg-[var(--kb-surface)]/95 border-t border-[var(--kb-border)] px-3 py-2 flex items-center justify-between gap-2">
+        {/* Solid footer strip placed BELOW video so it never covers Avni's face or hands */}
+        <div className="bg-[var(--kb-surface)] border-t border-[var(--kb-border)] px-3 py-2 flex items-center justify-between gap-2">
           <div className="min-w-0 text-left">
             <p className="text-sm font-bold text-[var(--kb-text)] leading-tight truncate">Avni</p>
             <p className="text-xs text-[var(--kb-text-muted)] leading-tight truncate">

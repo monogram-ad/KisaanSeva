@@ -1,5 +1,5 @@
-import { AlertTriangle, Bell, Check, Volume2 } from 'lucide-react';
-import type { AppNotification, LanguageCode } from '../shared/types.ts';
+import { AlertTriangle, Bell, Check, MessageSquare, Send, Volume2 } from 'lucide-react';
+import type { AppNotification, LanguageCode, OfficerRequest } from '../shared/types.ts';
 import { t } from '../i18n/translations.ts';
 
 interface NotificationsViewProps {
@@ -7,6 +7,8 @@ interface NotificationsViewProps {
   notifications: AppNotification[];
   onAcknowledge: (n: AppNotification) => void;
   onSpeak: (text: string) => void;
+  officerRequests?: OfficerRequest[];
+  onOpenAskOfficer?: () => void;
 }
 
 export function NotificationsView({
@@ -14,12 +16,26 @@ export function NotificationsView({
   notifications,
   onAcknowledge,
   onSpeak,
+  officerRequests = [],
+  onOpenAskOfficer,
 }: NotificationsViewProps) {
   return (
     <div className="space-y-4 text-left">
-      <h2 className="text-2xl text-[var(--kb-text)] border-b border-[var(--kb-border)] pb-3">
-        {t(language, 'notificationsTitle')}
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3">
+        <h2 className="text-2xl text-[var(--kb-text)]">
+          {t(language, 'notificationsTitle')}
+        </h2>
+        {onOpenAskOfficer && (
+          <button
+            type="button"
+            onClick={onOpenAskOfficer}
+            className="min-h-[48px] px-4 rounded-[6px] bg-[var(--kb-primary)] text-[var(--kb-primary-ink)] text-sm font-bold inline-flex items-center gap-1.5"
+          >
+            <Send className="w-4 h-4" />
+            <span>Ask an officer</span>
+          </button>
+        )}
+      </div>
       {notifications.length === 0 ? (
         <div className="kb-card p-6 text-base text-[var(--kb-text-muted)]">
           {t(language, 'noNotifications')}
@@ -84,6 +100,45 @@ export function NotificationsView({
             );
           })}
         </div>
+      )}
+
+      {officerRequests.length > 0 && (
+        <section className="space-y-3 pt-3 border-t border-[var(--kb-border)]">
+          <h3 className="text-xl text-[var(--kb-primary)] flex items-center gap-2">
+            <MessageSquare className="w-5 h-5" />
+            <span>Your questions to officers</span>
+          </h3>
+          <div className="space-y-3">
+            {officerRequests.map((req) => (
+              <article
+                key={req.id}
+                className={`${req.status === 'replied' ? 'kb-slip-info bg-[var(--kb-ok-bg)]' : 'kb-slip-action'} p-4 space-y-2`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-[var(--kb-text)]">
+                    {req.crop} · {req.fieldName}
+                    {req.isDemo ? ' (Demo)' : ''}
+                  </p>
+                  <span className="text-xs font-bold uppercase px-2 py-0.5 rounded-[4px] border border-[var(--kb-border)] bg-[var(--kb-surface)]">
+                    {req.status}
+                  </span>
+                </div>
+                <p className="text-sm text-[var(--kb-text)]">{req.question}</p>
+                <p className="text-xs text-[var(--kb-text-muted)] tabular-nums">
+                  {req.createdAt.slice(0, 16).replace('T', ' ')} ·{' '}
+                  {req.sharePhoto ? 'Photo shared' : 'No photo'} ·{' '}
+                  {req.shareHistory ? 'History shared' : 'No history'}
+                </p>
+                {req.officerReply && (
+                  <div className="bg-[var(--kb-surface)] border border-[var(--kb-border)] rounded-[6px] p-3 space-y-1">
+                    <p className="text-xs font-bold text-[var(--kb-ok)]">Officer reply</p>
+                    <p className="text-base text-[var(--kb-text)]">{req.officerReply}</p>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

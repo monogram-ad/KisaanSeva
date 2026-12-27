@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Upload,
+  Video,
   CheckCircle2,
   AlertTriangle,
   Phone,
@@ -9,8 +10,9 @@ import {
   Clock,
   RefreshCw,
   Loader2,
+  Send,
 } from 'lucide-react';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, setDoc, updateDoc } from 'firebase/firestore';
 import {
   anonymiseFarmerId,
   compressImageDataUrl,
@@ -19,25 +21,34 @@ import {
   OperationType,
 } from '../lib/firebase.ts';
 import { coarsenCoordinate, getCurrentIndianSeason } from '../shared/distressConfig.ts';
-import { KISAN_CALL_CENTRE, UNVERIFIED_NOTICE } from '../shared/remedies.ts';
+import { findSeededRemedy, KISAN_CALL_CENTRE, UNVERIFIED_NOTICE } from '../shared/remedies.ts';
 import { aiFetch } from '../lib/authFetch.ts';
 import { intentToAvatarClip, normalizeCropValue } from '../shared/canonicalValues.ts';
+import { DEMO_SAMPLE_BLIGHT_IMAGE } from '../shared/demoData.ts';
 import type {
   AvatarState,
   CropCheckAnalysis,
   CropCheckRecord,
+  DailySnapRecord,
   FarmerProfile,
   LanguageCode,
   RemedyEntry,
   ReplyIntent,
   SafetyEvaluation,
+  WeatherSnapshot,
 } from '../shared/types.ts';
 import { t } from '../i18n/translations.ts';
+import { SpraySafetyCard } from './SpraySafetyCard.tsx';
+import { FieldHealthTimeline } from './FieldHealthTimeline.tsx';
 
 interface CropCheckViewProps {
   profile: FarmerProfile;
   language: LanguageCode;
   previousChecks: CropCheckRecord[];
+  dailySnaps?: DailySnapRecord[];
+  weatherSnapshot?: WeatherSnapshot | null;
+  onRefreshWeather?: () => void;
+  onAskOfficer?: (opts: { crop: string; fieldName: string; photoDataUrl?: string }) => void;
   onSaved: (record: CropCheckRecord, followUpDue?: boolean) => void;
   onAvatarState: (state: AvatarState) => void;
   onSpeak: (text: string) => void;
@@ -48,6 +59,7 @@ interface CropCheckViewProps {
   onClearHighlight?: () => void;
   guidedFill?: { nonce: number; field: string; value: string } | null;
   guidedSubmitNonce?: number;
+  onOpenDailySnap?: () => void;
 }
 
 const CROP_OPTIONS = [
@@ -63,6 +75,10 @@ export function CropCheckView({
   profile,
   language,
   previousChecks,
+  dailySnaps = [],
+  weatherSnapshot = null,
+  onRefreshWeather,
+  onAskOfficer,
   onSaved,
   onAvatarState,
   onSpeak,
@@ -73,8 +89,10 @@ export function CropCheckView({
   onClearHighlight,
   guidedFill = null,
   guidedSubmitNonce = 0,
+  onOpenDailySnap,
 }: CropCheckViewProps) {
   const [crop, setCrop] = useState(profile.mainCrops?.[0] || 'tomato');
+  const [fieldName, setFieldName] = useState('Main field');
   const [photoDataUrl, setPhotoDataUrl] = useState('');
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
@@ -84,6 +102,7 @@ export function CropCheckView({
   const [expertOnly, setExpertOnly] = useState(false);
   const [followUpSaved, setFollowUpSaved] = useState(false);
   const [lastRecordId, setLastRecordId] = useState('');
+  const [cropCorrectionMsg, setCropCorrectionMsg] = useState('');
 
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -122,6 +141,7 @@ export function CropCheckView({
     setRemedy(null);
     setExpertOnly(false);
     setFollowUpSaved(false);
+    setCropCorrectionMsg('');
     try {
       const reader = new FileReader();
       const rawUrl = await new Promise<string>((resolve, reject) => {
@@ -141,6 +161,53 @@ export function CropCheckView({
       setErrorMsg('Please take or upload a clear leaf photo first.');
       return;
     }
+
+    // In Demo Mode run strictly local fictional analysis without calling AI API or Firestore
+    if (profile.isDemo) {
+      setLoading(true);
+      setErrorMsg('');
+      onAvatarState('look_photo');
+      await new Promise((r) => setTimeout(r, 450));
+      const demoAnalysis: CropCheckAnalysis = {
+        isClearLeaf: true,
+        identifiedCrop: crop === 'wheat' ? 'Wheat' : 'Tomato',
+        detectedCropKey: crop === 'wheat' ? 'wheat' : 'tomato',
+        healthy: false,
+        likelyDisease: crop === 'wheat' ? 'Wheat Yellow / Stripe Rust' : 'Early Blight (Alternaria leaf spot)',
+        diseaseKey: crop === 'wheat' ? 'yellow_rust' : 'early_blight',
+        confidence: 'high',
+        severity: 'moderate',
+        visibleSigns: ['[DEMO] Brown concentric spots with yellowing margins on sample leaf'],
+        possibleCauses: ['[DEMO] Damp leaf surface and splashing soil spores'],
+        spokenSummary: '[DEMO] This sample leaf shows signs of Early Blight. Check the rain and wind safety card before any spray, and try the checked non-chemical steps first.',
+      };
+      const demoRemedy = findSeededRemedy(demoAnalysis.detectedCropKey || 'tomato', demoAnalysis.diseaseKey);
+      const recId = `demo_chk_${Date.now()}`;
+      setLastRecordId(recId);
+      setAnalysis(demoAnalysis);
+      setRemedy(demoRemedy);
+      setExpertOnly(!demoRemedy);
+      onAvatarState('concerned');
+      onSpeak(demoAnalysis.spokenSummary);
+      const record: CropCheckRecord = {
+        id: recId,
+        ownerId: profile.uid,
+        crop: demoAnalysis.detectedCropKey || crop,
+        fieldName: fieldName.trim() || 'North plot',
+        identifiedCrop: demoAnalysis.identifiedCrop,
+        detectedCropKey: demoAnalysis.detectedCropKey,
+        sourceType: 'photo',
+        photoDataUrl,
+        analysis: demoAnalysis,
+        remedy: demoRemedy,
+        season: getCurrentIndianSeason(),
+        createdAt: new Date().toISOString(),
+      };
+      onSaved(record, false);
+      setLoading(false);
+      return;
+    }
+
     if (!isOnline) {
       setErrorMsg('You are offline. Photo analysis needs internet; please retry once connected.');
       return;
@@ -214,13 +281,17 @@ export function CropCheckView({
         onSpeak(resAnalysis.spokenSummary);
       }
 
-      // Save safe check record to Firestore
+      // Save safe check record to Firestore (logs date, crop, and field)
       const recId = `chk_${Date.now()}`;
       setLastRecordId(recId);
       const record: CropCheckRecord = {
         id: recId,
         ownerId: profile.uid,
         crop,
+        fieldName: fieldName.trim() || 'Main field',
+        identifiedCrop: resAnalysis.identifiedCrop || crop,
+        detectedCropKey: resAnalysis.detectedCropKey || normalizeCropValue(crop),
+        sourceType: 'photo',
         photoDataUrl,
         previousPhotoId: previousSameCrop?.id,
         previousPhotoDataUrl: previousSameCrop?.photoDataUrl,
@@ -230,33 +301,35 @@ export function CropCheckView({
         createdAt: new Date().toISOString(),
       };
 
-      try {
-        await setDoc(doc(db, 'farmers', profile.uid, 'cropChecks', recId), record);
-      } catch (fsErr) {
-        handleFirestoreError(fsErr, OperationType.CREATE, `farmers/${profile.uid}/cropChecks/${recId}`);
-      }
-
-      // Record anonymised signal (zero PII) if confirmed location exists & not healthy & confidence != low
-      if (
-        !resAnalysis.healthy &&
-        resAnalysis.confidence !== 'low' &&
-        profile.location?.confirmed
-      ) {
-        const sigId = `sig_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        const anonHash = await anonymiseFarmerId(profile.uid);
+      if (!profile.isDemo) {
         try {
-          await setDoc(doc(db, 'neighbourhoodSignals', sigId), {
-            id: sigId,
-            crop: crop.toLowerCase(),
-            problemKey: (resAnalysis.diseaseKey || 'unknown').toLowerCase(),
-            coarseLat: coarsenCoordinate(profile.location.lat),
-            coarseLng: coarsenCoordinate(profile.location.lng),
-            season: getCurrentIndianSeason(),
-            farmerAnonHash: anonHash,
-            reportedAt: new Date().toISOString(),
-          });
-        } catch {
-          // Non-fatal; keep crop check saved
+          await setDoc(doc(db, 'farmers', profile.uid, 'cropChecks', recId), record);
+        } catch (fsErr) {
+          handleFirestoreError(fsErr, OperationType.CREATE, `farmers/${profile.uid}/cropChecks/${recId}`);
+        }
+
+        // Record anonymised signal (zero PII) if confirmed location exists & not healthy & confidence != low
+        if (
+          !resAnalysis.healthy &&
+          resAnalysis.confidence !== 'low' &&
+          profile.location?.confirmed
+        ) {
+          const sigId = `sig_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          const anonHash = await anonymiseFarmerId(profile.uid);
+          try {
+            await setDoc(doc(db, 'neighbourhoodSignals', sigId), {
+              id: sigId,
+              crop: crop.toLowerCase(),
+              problemKey: (resAnalysis.diseaseKey || 'unknown').toLowerCase(),
+              coarseLat: coarsenCoordinate(profile.location.lat),
+              coarseLng: coarsenCoordinate(profile.location.lng),
+              season: getCurrentIndianSeason(),
+              farmerAnonHash: anonHash,
+              reportedAt: new Date().toISOString(),
+            });
+          } catch {
+            // Non-fatal; keep crop check saved
+          }
         }
       }
 
@@ -269,23 +342,51 @@ export function CropCheckView({
     }
   };
 
+  const handleCorrectCrop = async (nextCrop: string) => {
+    const normalized = normalizeCropValue(nextCrop);
+    setCrop(normalized);
+    if (!analysis) return;
+    const nextRemedy =
+      !analysis.healthy && analysis.confidence !== 'low'
+        ? findSeededRemedy(normalized, analysis.diseaseKey) ||
+          findSeededRemedy(normalized, analysis.likelyDisease)
+        : null;
+    setRemedy(nextRemedy);
+    setExpertOnly(!analysis.healthy && !nextRemedy);
+    setCropCorrectionMsg(`Updated crop to ${normalized}. Remedy checked from the verified local table.`);
+    if (lastRecordId && isOnline && !profile.isDemo) {
+      try {
+        await updateDoc(doc(db, 'farmers', profile.uid, 'cropChecks', lastRecordId), {
+          crop: normalized,
+          fieldName: fieldName.trim() || 'Main field',
+          remedy: nextRemedy ?? null,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch {
+        // non-fatal
+      }
+    }
+  };
+
   const handleSetFollowUp = async () => {
     if (!lastRecordId) return;
     const due = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
     const notifId = `notif_fu_${Date.now()}`;
     const body = `Time to take a fresh leaf photo of your ${crop} crop to compare progress with ${new Date().toLocaleDateString('en-IN')}.`;
     try {
-      await setDoc(doc(db, 'farmers', profile.uid, 'notifications', notifId), {
-        id: notifId,
-        ownerId: profile.uid,
-        type: 'action',
-        title: `3-day follow-up: ${crop}`,
-        body,
-        spokenText: body,
-        read: false,
-        source: 'followup',
-        createdAt: new Date().toISOString(),
-      });
+      if (!profile.isDemo) {
+        await setDoc(doc(db, 'farmers', profile.uid, 'notifications', notifId), {
+          id: notifId,
+          ownerId: profile.uid,
+          type: 'action',
+          title: `3-day follow-up: ${crop}`,
+          body,
+          spokenText: body,
+          read: false,
+          source: 'followup',
+          createdAt: new Date().toISOString(),
+        });
+      }
       setFollowUpSaved(true);
       onSpeak(t(language, 'followUpSet'));
       onSaved(
@@ -309,13 +410,23 @@ export function CropCheckView({
 
   return (
     <div className="space-y-4 text-left">
-      <div className="border-b border-[var(--kb-border)] pb-3">
+      <div className="border-b border-[var(--kb-border)] pb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-2xl sm:text-3xl text-[var(--kb-primary)] leading-tight">
           {t(language, 'cropCheckTitle')}
         </h2>
+        {onOpenDailySnap && (
+          <button
+            type="button"
+            onClick={onOpenDailySnap}
+            className="min-h-[48px] px-4 rounded-[6px] bg-[var(--kb-accent)] hover:bg-[var(--kb-accent-hover)] text-[var(--kb-accent-ink)] text-sm font-bold inline-flex items-center gap-1.5"
+          >
+            <Video className="w-4 h-4" />
+            <span>Live Daily Snap</span>
+          </button>
+        )}
       </div>
 
-      {/* Crop selector */}
+      {/* Crop & field selector */}
       <div className="kb-card p-5 space-y-4">
         <div>
           <label className="block text-base font-bold text-[var(--kb-text)] mb-2">
@@ -337,6 +448,20 @@ export function CropCheckView({
               </button>
             ))}
           </div>
+        </div>
+
+        <div>
+          <label className="block text-sm font-bold text-[var(--kb-text)] mb-1">
+            {t(language, 'fieldLabel')}
+          </label>
+          <input
+            type="text"
+            value={fieldName}
+            maxLength={80}
+            onChange={(e) => setFieldName(e.target.value)}
+            placeholder={t(language, 'fieldPlaceholder')}
+            className="w-full min-h-[48px] px-3.5 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-base"
+          />
         </div>
 
         {/* Camera / upload triggers */}
@@ -396,6 +521,23 @@ export function CropCheckView({
             <span>{guidedHighlightMode === 'upload' ? `Tap here — ${t(language, 'uploadPhoto')}` : t(language, 'uploadPhoto')}</span>
           </button>
         </div>
+
+        {profile.isDemo && (
+          <button
+            type="button"
+            onClick={() => {
+              setCrop('tomato');
+              setFieldName('North plot');
+              setPhotoDataUrl(DEMO_SAMPLE_BLIGHT_IMAGE);
+              setErrorMsg('');
+              setAnalysis(null);
+              setRemedy(null);
+            }}
+            className="w-full min-h-[48px] px-4 rounded-[6px] border border-[var(--kb-accent)] bg-[var(--kb-warn-bg)] text-[var(--kb-text)] text-sm font-bold"
+          >
+            Load sample demo tomato leaf
+          </button>
+        )}
 
         {photoDataUrl && (
           <div className="space-y-3 pt-2 border-t border-[var(--kb-border)]">
@@ -470,7 +612,7 @@ export function CropCheckView({
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--kb-border)] pb-3">
             <div>
               <p className="text-sm font-semibold text-[var(--kb-text-muted)] tabular-nums">
-                {crop.toUpperCase()} · Confidence: {analysis.confidence} · Severity: {analysis.severity}
+                {new Date().toLocaleDateString('en-IN')} · {fieldName || 'Main field'} · {crop.toUpperCase()} · Confidence: {analysis.confidence} · Severity: {analysis.severity}
               </p>
               <h3 className="text-xl font-bold text-[var(--kb-text)] mt-1 flex items-center gap-2">
                 {analysis.healthy ? (
@@ -489,6 +631,33 @@ export function CropCheckView({
               <Volume2 className="w-4 h-4" />
               <span>{t(language, 'sunao')}</span>
             </button>
+          </div>
+
+          {/* Identified crop & farmer correction */}
+          <div className="bg-[var(--kb-bg)] border border-[var(--kb-border)] rounded-[6px] p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className="font-bold text-[var(--kb-text)]">
+                {t(language, 'detectedCropLabel')}: {analysis.identifiedCrop || crop}
+              </span>
+              <span className="text-xs text-[var(--kb-text-muted)]">{t(language, 'generalVisionNote')}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="text-sm font-semibold text-[var(--kb-text-muted)]">
+                {t(language, 'correctCropLabel')}:
+              </label>
+              <select
+                value={crop}
+                onChange={(e) => handleCorrectCrop(e.target.value)}
+                className="min-h-[48px] px-3 rounded-[6px] border border-[var(--kb-border)] text-sm font-semibold"
+              >
+                {CROP_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
+            {cropCorrectionMsg && (
+              <p className="text-xs font-semibold text-[var(--kb-ok)]">{cropCorrectionMsg}</p>
+            )}
           </div>
 
           <p className="text-base leading-relaxed text-[var(--kb-text)]">{analysis.spokenSummary}</p>
@@ -513,6 +682,15 @@ export function CropCheckView({
                 ))}
               </ul>
             </div>
+          )}
+
+          {/* Weather rain/wind check + protective-gear reminders BEFORE spray/remedy advice */}
+          {!analysis.healthy && (
+            <SpraySafetyCard
+              weatherSnapshot={weatherSnapshot}
+              onRefreshWeather={onRefreshWeather}
+              title="Before any spray advice"
+            />
           )}
 
           {/* Seeded Remedy Table (non-chemical first, marked NOT YET VERIFIED) */}
@@ -586,8 +764,8 @@ export function CropCheckView({
             </div>
           )}
 
-          {/* 3-day follow-up reminder */}
-          <div className="pt-1">
+          {/* 3-day follow-up reminder & Ask an Officer */}
+          <div className="pt-1 flex flex-wrap items-center gap-2.5">
             {followUpSaved ? (
               <p className="text-base font-bold text-[var(--kb-ok)]">{t(language, 'followUpSet')}</p>
             ) : (
@@ -600,9 +778,37 @@ export function CropCheckView({
                 <span>{t(language, 'followUpBtn')}</span>
               </button>
             )}
+            {onAskOfficer && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAskOfficer({
+                    crop,
+                    fieldName: fieldName.trim() || 'Main field',
+                    photoDataUrl,
+                  })
+                }
+                className="min-h-[48px] px-4 rounded-[6px] bg-[var(--kb-primary)] hover:bg-[var(--kb-primary-hover)] text-[var(--kb-primary-ink)] text-base font-bold inline-flex items-center gap-2 transition-colors"
+              >
+                <Send className="w-4 h-4" />
+                <span>Ask an officer</span>
+              </button>
+            )}
           </div>
         </div>
       )}
+
+      {/* Per-field health timeline from snaps */}
+      <FieldHealthTimeline
+        dailySnaps={dailySnaps}
+        cropChecks={previousChecks}
+        onStartDailySnap={onOpenDailySnap}
+        onAskOfficerForField={
+          onAskOfficer
+            ? (fName, fCrop, thumb) => onAskOfficer({ crop: fCrop, fieldName: fName, photoDataUrl: thumb })
+            : undefined
+        }
+      />
     </div>
   );
 }

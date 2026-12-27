@@ -11,6 +11,7 @@ import {
   query,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import {
   Home,
@@ -27,6 +28,10 @@ import {
   ChevronRight,
   Check,
   X,
+  Star,
+  Video,
+  Send,
+  RotateCcw,
 } from 'lucide-react';
 import {
   auth,
@@ -37,8 +42,10 @@ import {
 } from './lib/firebase.ts';
 import {
   cacheDiaryEntries,
+  cacheWeatherSnapshot,
   listOfflineQueue,
   readCachedDiaryEntries,
+  readCachedWeatherSnapshot,
   removeOfflineQueueItem,
 } from './lib/offlineStore.ts';
 import {
@@ -71,11 +78,14 @@ import type {
   AvatarState,
   ConfirmedLocation,
   CropCheckRecord,
+  DailySnapRecord,
   DiaryEntry,
   FarmerProfile,
   LanguageCode,
   LossReport,
+  OfficerRequest,
   SafetyEvaluation,
+  WeatherSnapshot,
 } from './shared/types.ts';
 import { t } from './i18n/translations.ts';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
@@ -93,6 +103,18 @@ import { LossReportModal } from './components/LossReportModal.tsx';
 import { SettingsDrawer } from './components/SettingsDrawer.tsx';
 import { LocalGovtPage } from './components/LocalGovtPage.tsx';
 import { ThemeToggle } from './components/ThemeToggle.tsx';
+import { DailySnapModal } from './components/DailySnapModal.tsx';
+import { AskOfficerModal } from './components/AskOfficerModal.tsx';
+import { SpraySafetyCard } from './components/SpraySafetyCard.tsx';
+import { DemoOverviewVideo } from './components/DemoOverviewVideo.tsx';
+import { createDemoBundle } from './shared/demoData.ts';
+import { textMentionsSprayAdvice } from './shared/spraySafety.ts';
+import {
+  checkStreakReminder,
+  getEarnedStars,
+  normalizeStreakInterval,
+  type StreakIntervalDays,
+} from './shared/snapAndStreak.ts';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -107,8 +129,21 @@ interface UndoEntry {
 const LANG_STORAGE_KEY = 'kisan_mitra_lang_v1';
 const LANG_CHOSEN_KEY = 'kisan_mitra_lang_chosen_v1';
 
+function isDemoPathname(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname.toLowerCase();
+  return p === '/demo' || p.startsWith('/demo/');
+}
+
 function FarmerApp() {
-  const { theme, toggleTheme } = useTheme();
+  const {
+    theme,
+    toggleTheme,
+    enhancedUnlocked,
+    enhancedEnabled,
+    markEnhancedUnlocked,
+    setEnhancedEnabled,
+  } = useTheme();
   const [language, setLanguage] = useState<LanguageCode>(() => {
     const saved = localStorage.getItem(LANG_STORAGE_KEY);
     return isSupportedLanguage(saved) ? saved : 'hi';
@@ -125,10 +160,16 @@ function FarmerApp() {
 
   const [authReady, setAuthReady] = useState(false);
   const [profile, setProfile] = useState<FarmerProfile | null>(null);
+  const demoActiveRef = useRef(false);
+  useEffect(() => {
+    demoActiveRef.current = Boolean(profile?.isDemo);
+  }, [profile?.isDemo]);
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [tabHistory, setTabHistory] = useState<AppTab[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [lossOpen, setLossOpen] = useState(false);
+  const [dailySnapOpen, setDailySnapOpen] = useState(false);
+  const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState(0);
 
   // Responsive viewport check
   const [isNarrowScreen, setIsNarrowScreen] = useState(() =>
@@ -183,12 +224,27 @@ function FarmerApp() {
   // Data collections
   const [diary, setDiary] = useState<DiaryEntry[]>([]);
   const [cropChecks, setCropChecks] = useState<CropCheckRecord[]>([]);
+  const [dailySnaps, setDailySnaps] = useState<DailySnapRecord[]>([]);
   const [lossReports, setLossReports] = useState<LossReport[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [officerRequests, setOfficerRequests] = useState<OfficerRequest[]>([]);
+  const [weatherSnapshot, setWeatherSnapshot] = useState<WeatherSnapshot | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [sprayCheckVisible, setSprayCheckVisible] = useState(false);
   const [popupNotif, setPopupNotif] = useState<AppNotification | null>(null);
+  const [askOfficerOpen, setAskOfficerOpen] = useState(false);
+  const [askOfficerContext, setAskOfficerContext] = useState<{
+    crop: string;
+    fieldName: string;
+    photoDataUrl?: string;
+  }>({ crop: 'tomato', fieldName: 'Main field' });
 
   // PWA install prompt
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
+
+  // Track notification IDs already seen/pushed to Avni Device so initial load doesn't spam the ESP32
+  const pushedNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifSnapshotReadyForUidRef = useRef<string | null>(null);
 
   // Connection test & viewport listeners
   useEffect(() => {
@@ -259,14 +315,24 @@ function FarmerApp() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!user) {
-        setProfile(null);
-        setDiary([]);
-        setCropChecks([]);
-        setLossReports([]);
-        setNotifications([]);
-        setUndoStack([]);
-        setLastActionNote('');
-        setPendingConfirmAction(null);
+        if (!demoActiveRef.current) {
+          setProfile(null);
+          setDiary([]);
+          setCropChecks([]);
+          setDailySnaps([]);
+          setLossReports([]);
+          setNotifications([]);
+          setOfficerRequests([]);
+          setWeatherSnapshot(null);
+          setSprayCheckVisible(false);
+          setUndoStack([]);
+          setLastActionNote('');
+          setPendingConfirmAction(null);
+        }
+        setAuthReady(true);
+        return;
+      }
+      if (demoActiveRef.current || isDemoPathname()) {
         setAuthReady(true);
         return;
       }
@@ -276,6 +342,9 @@ function FarmerApp() {
           const data = snap.data() as FarmerProfile;
           setProfile(data);
           setLanguage(data.language || language);
+          if (data.enhancedThemeUnlocked || (data.streakCount ?? 0) >= 15 || (data.longestStreak ?? 0) >= 15) {
+            markEnhancedUnlocked(data.enhancedThemeEnabled !== false);
+          }
           const welcome = t(data.language || language, 'homeWelcome');
           setLastReplyText(welcome);
         }
@@ -289,14 +358,17 @@ function FarmerApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load farmer data & live notifications listener once authenticated
+  // Load farmer data & live notifications listener once authenticated (skipped in Demo Mode)
   useEffect(() => {
-    if (!authReady || !profile) return;
+    if (!authReady || !profile || profile.isDemo) return;
     const uid = profile.uid;
 
-    // Load cached diary immediately for offline-first readability
+    // Load cached diary and weather immediately for offline-first readability
     readCachedDiaryEntries(uid).then((cached) => {
       if (cached.length > 0) setDiary(cached);
+    });
+    readCachedWeatherSnapshot().then((cachedWx) => {
+      if (cachedWx) setWeatherSnapshot(cachedWx);
     });
 
     if (isOnline) {
@@ -312,8 +384,23 @@ function FarmerApp() {
         .then((snap) => setCropChecks(snap.docs.map((d) => d.data() as CropCheckRecord)))
         .catch(() => {});
 
+      getDocs(query(collection(db, 'farmers', uid, 'dailySnaps'), orderBy('createdAt', 'desc'), limit(60)))
+        .then((snap) => setDailySnaps(snap.docs.map((d) => d.data() as DailySnapRecord)))
+        .catch(() => {});
+
       getDocs(query(collection(db, 'farmers', uid, 'lossReports'), orderBy('createdAt', 'desc'), limit(40)))
         .then((snap) => setLossReports(snap.docs.map((d) => d.data() as LossReport)))
+        .catch(() => {});
+
+      getDocs(
+        query(
+          collection(db, 'officerRequests'),
+          where('farmerUid', '==', uid),
+          orderBy('createdAt', 'desc'),
+          limit(30)
+        )
+      )
+        .then((snap) => setOfficerRequests(snap.docs.map((d) => d.data() as OfficerRequest)))
         .catch(() => {});
     }
 
@@ -327,6 +414,30 @@ function FarmerApp() {
       notifQuery,
       (snap) => {
         const list = snap.docs.map((d) => d.data() as AppNotification);
+        const isInitialBatch = notifSnapshotReadyForUidRef.current !== uid;
+        if (isInitialBatch) {
+          notifSnapshotReadyForUidRef.current = uid;
+          for (const item of list) {
+            pushedNotifIdsRef.current.add(item.id);
+          }
+        } else if (isOnline) {
+          for (const item of list) {
+            if (pushedNotifIdsRef.current.has(item.id)) continue;
+            pushedNotifIdsRef.current.add(item.id);
+            const isOfficer = item.source === 'officer_message' || item.source === 'officer_reply';
+            if (item.read || (item.type !== 'urgent' && !isOfficer && item.source !== 'weather')) continue;
+            const pushSource = item.source === 'weather' ? 'weather' : isOfficer ? 'officer' : 'alert';
+            void aiFetch('/api/device/push', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: `${item.title}. ${item.spokenText || item.body}`.slice(0, 1400),
+                source: pushSource,
+                urgent: item.type === 'urgent' || item.source === 'weather',
+              }),
+            }).catch(() => {});
+          }
+        }
         setNotifications((prev) => {
           const newest = list.find((n) => !n.read && !prev.some((p) => p.id === n.id));
           if (newest && prev.length > 0) {
@@ -344,11 +455,185 @@ function FarmerApp() {
     );
 
     return unsub;
-  }, [authReady, profile?.uid, isOnline, muted, handleSpeak]);
+  }, [authReady, profile?.uid, profile?.isDemo, isOnline, muted, handleSpeak]);
+
+  // Isolated Demo Mode helpers (NEVER touch Firestore or real farm records)
+  const applyDemoBundle = useCallback(
+    (speakMessage?: string) => {
+      const bundle = createDemoBundle(language);
+      setProfile(bundle.profile);
+      setCropChecks(bundle.cropChecks);
+      setDailySnaps(bundle.dailySnaps);
+      setDiary(bundle.diary);
+      setLossReports(bundle.lossReports);
+      setNotifications(bundle.notifications);
+      setOfficerRequests(bundle.officerRequests);
+      setWeatherSnapshot(bundle.weatherSnapshot);
+      setSprayCheckVisible(false);
+      setPopupNotif(null);
+      setUndoStack([]);
+      setPendingConfirmAction(null);
+      setAvatarState('greet');
+      if (speakMessage) {
+        setLastActionNote(speakMessage);
+        setLastReplyText(speakMessage);
+      }
+    },
+    [language]
+  );
+
+  const handleEnterDemo = useCallback(() => {
+    demoActiveRef.current = true;
+    if (typeof window !== 'undefined' && !isDemoPathname()) {
+      window.history.pushState({}, '', '/demo');
+    }
+    applyDemoBundle('Demo mode active with clearly labelled fictional data. No real records will be touched.');
+    navigateTab('home', false);
+  }, [applyDemoBundle, navigateTab]);
+
+  // Auto-open isolated Demo Mode when visiting /demo directly, and handle Back/Forward
+  useEffect(() => {
+    if (isDemoPathname() && !demoActiveRef.current) {
+      demoActiveRef.current = true;
+      applyDemoBundle('Demo mode active with clearly labelled fictional data. No real records will be touched.');
+    }
+    const onPopState = () => {
+      if (isDemoPathname() && !demoActiveRef.current) {
+        demoActiveRef.current = true;
+        applyDemoBundle('Demo mode active with clearly labelled fictional data. No real records will be touched.');
+      } else if (!isDemoPathname() && demoActiveRef.current) {
+        demoActiveRef.current = false;
+        stopSpeaking();
+        setProfile(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleResetDemo = useCallback(() => {
+    if (!profile?.isDemo) return;
+    demoActiveRef.current = true;
+    applyDemoBundle('Demo data reset to fictional sample records. No real farm records were touched.');
+  }, [profile?.isDemo, applyDemoBundle]);
+
+  const handleExitDemo = useCallback(() => {
+    if (!profile?.isDemo) return;
+    demoActiveRef.current = false;
+    stopSpeaking();
+    if (typeof window !== 'undefined' && isDemoPathname()) {
+      window.history.pushState({}, '', '/');
+    }
+    setProfile(null);
+    setDiary([]);
+    setCropChecks([]);
+    setDailySnaps([]);
+    setLossReports([]);
+    setNotifications([]);
+    setOfficerRequests([]);
+    setWeatherSnapshot(null);
+    setSprayCheckVisible(false);
+    setPopupNotif(null);
+    setLastActionNote('');
+    setAvatarState('greet');
+    // If a real farmer session exists, reload `/` so their real profile & records reappear cleanly
+    if (auth.currentUser && typeof window !== 'undefined') {
+      window.location.assign('/');
+    }
+  }, [profile?.isDemo]);
+
+  const refreshWeatherSnapshot = useCallback(async () => {
+    if (!profile || profile.isDemo) return;
+    const loc = profile.location;
+    if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) {
+      navigateTab('weather');
+      setLastActionNote('Please confirm your village or GPS location first to check rain and wind.');
+      return;
+    }
+    if (!isOnline) return;
+    setWeatherLoading(true);
+    try {
+      const resp = await fetch(
+        `/api/weather?lat=${encodeURIComponent(String(loc.lat))}&lng=${encodeURIComponent(String(loc.lng))}&lang=${language}`
+      );
+      const data = (await resp.json()) as {
+        current?: WeatherSnapshot['current'];
+        daily?: WeatherSnapshot['daily'];
+        advice?: string[];
+        attribution?: string;
+        fetchedAt?: string;
+      };
+      if (resp.ok && data.current && data.daily) {
+        const snap: WeatherSnapshot = {
+          location: loc,
+          current: data.current,
+          daily: data.daily,
+          advice: data.advice || [],
+          attribution: data.attribution || t(language, 'osmAttribution'),
+          fetchedAt: data.fetchedAt || new Date().toISOString(),
+        };
+        setWeatherSnapshot(snap);
+        await cacheWeatherSnapshot(snap);
+      }
+    } catch {
+      // keep existing cached snapshot if offline
+    } finally {
+      setWeatherLoading(false);
+    }
+  }, [profile, isOnline, language, navigateTab]);
+
+  // Sync authoritative server time offset for streak pre-break reminders
+  useEffect(() => {
+    if (!isOnline) return;
+    fetch('/api/server-time')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { serverNowMs?: number } | null) => {
+        if (j && typeof j.serverNowMs === 'number') {
+          setServerTimeOffsetMs(j.serverNowMs - Date.now());
+        }
+      })
+      .catch(() => {});
+  }, [isOnline, profile?.uid]);
+
+  // Gentle reminder before a streak breaks (NEVER affects urgent alerts, officer support, or helplines)
+  useEffect(() => {
+    if (!authReady || !profile) return;
+    const reminder = checkStreakReminder({
+      streakCount: profile.streakCount ?? 0,
+      intervalDays: normalizeStreakInterval(profile.streakIntervalDays ?? 1),
+      lastSnapBucket: typeof profile.lastSnapBucket === 'number' ? profile.lastSnapBucket : null,
+      lastRemindedBucketKey: profile.streakReminderLastBucket ?? null,
+      serverNowMs: Date.now() + serverTimeOffsetMs,
+      language,
+    });
+    if (!reminder.shouldRemind) return;
+    const nid = `notif_streak_${Date.now()}`;
+    const n: AppNotification = {
+      id: nid,
+      ownerId: profile.uid,
+      type: 'action',
+      title: 'Daily Snap streak reminder',
+      body: reminder.message,
+      spokenText: reminder.message,
+      read: false,
+      source: 'streak_reminder',
+      createdAt: new Date(Date.now() + serverTimeOffsetMs).toISOString(),
+    };
+    setNotifications((prev) => [n, ...prev]);
+    setProfile((prev) => (prev ? { ...prev, streakReminderLastBucket: reminder.bucketKey } : prev));
+    if (isOnline && !profile.isDemo) {
+      setDoc(doc(db, 'farmers', profile.uid, 'notifications', nid), n).catch(() => {});
+      updateDoc(doc(db, 'farmers', profile.uid), {
+        streakReminderLastBucket: reminder.bucketKey,
+        updatedAt: n.createdAt,
+      }).catch(() => {});
+    }
+  }, [authReady, profile, serverTimeOffsetMs, language, isOnline]);
 
   // Offline queue sync runner
   const syncOfflineQueue = useCallback(async () => {
-    if (!profile || !navigator.onLine) return;
+    if (!profile || profile.isDemo || !navigator.onLine) return;
     const queue = await listOfflineQueue();
     setPendingSyncCount(queue.length);
     if (queue.length === 0) return;
@@ -400,10 +685,10 @@ function FarmerApp() {
       };
       setDiary((prev) => {
         const next = [full, ...prev];
-        cacheDiaryEntries(next);
+        if (!profile.isDemo) cacheDiaryEntries(next);
         return next;
       });
-      if (isOnline) {
+      if (isOnline && !profile.isDemo) {
         try {
           await setDoc(doc(db, 'farmers', profile.uid, 'diary', full.id), full);
         } catch (err) {
@@ -419,7 +704,7 @@ function FarmerApp() {
     if (!profile) return;
     const nextCount = (profile.replyCount || 0) + 1;
     setProfile({ ...profile, replyCount: nextCount });
-    if (isOnline) {
+    if (isOnline && !profile.isDemo) {
       try {
         await updateDoc(doc(db, 'farmers', profile.uid), {
           replyCount: nextCount,
@@ -436,7 +721,7 @@ function FarmerApp() {
     async (lang: LanguageCode) => {
       setLanguage(lang);
       localStorage.setItem(LANG_STORAGE_KEY, lang);
-      if (profile && isOnline) {
+      if (profile && isOnline && !profile.isDemo) {
         setProfile((prev) => (prev ? { ...prev, language: lang } : prev));
         try {
           await updateDoc(doc(db, 'farmers', profile.uid), {
@@ -464,7 +749,7 @@ function FarmerApp() {
         prev.map((n) => (n.id === notif.id ? { ...n, read: true, acknowledgedAt: now } : n))
       );
       if (popupNotif?.id === notif.id) setPopupNotif(null);
-      if (isOnline) {
+      if (isOnline && !profile.isDemo) {
         try {
           await updateDoc(doc(db, 'farmers', profile.uid, 'notifications', notif.id), {
             read: true,
@@ -482,7 +767,7 @@ function FarmerApp() {
     async (term: AddressTerm) => {
       if (!profile) return;
       setProfile((prev) => (prev ? { ...prev, addressTerm: term } : prev));
-      if (isOnline) {
+      if (isOnline && !profile.isDemo) {
         await updateDoc(doc(db, 'farmers', profile.uid), {
           addressTerm: term,
           updatedAt: new Date().toISOString(),
@@ -496,7 +781,7 @@ function FarmerApp() {
     if (!profile) return;
     const now = new Date().toISOString();
     setProfile({ ...profile, officerConsent: consent, officerConsentAt: consent ? now : '' });
-    if (isOnline) {
+    if (isOnline && !profile.isDemo) {
       await updateDoc(doc(db, 'farmers', profile.uid), {
         officerConsent: consent,
         officerConsentAt: consent ? now : '',
@@ -706,7 +991,7 @@ function FarmerApp() {
           stopSpeaking();
           setSettingsOpen(false);
           signOut(auth);
-          return 'Signed out of Kisan Mitra.';
+          return 'Signed out of Avni (Kisan Mitra).';
         }
         case 'undo_last_action': {
           handleUndo();
@@ -750,6 +1035,24 @@ function FarmerApp() {
     // Instant client-side undo shortcut
     if (isUndoCommand(text)) {
       handleUndo();
+      return;
+    }
+
+    // Trigger weather & protective-gear check whenever farmer asks about spraying
+    if (textMentionsSprayAdvice(text)) {
+      setSprayCheckVisible(true);
+      if (!profile.isDemo && !weatherSnapshot) refreshWeatherSnapshot();
+    }
+
+    // Demo Mode: respond locally with clearly labelled fictional guidance (no unauthenticated AI call)
+    if (profile.isDemo) {
+      const mentionsSpray = textMentionsSprayAdvice(text);
+      const demoMsg = mentionsSpray
+        ? '[DEMO] Before any spray, check the rain and wind safety card below. In our fictional Khanna forecast, 65% rain and 24 km/h wind are expected today, so hold off and wear full protective gear.'
+        : '[DEMO] This is fictional Demo Mode. You can inspect the sample leaf in Crop Check, review per-field timelines, test Ask an Officer, or reset Demo Mode anytime without touching real records.';
+      setLastReplyText(demoMsg);
+      setAvatarState(mentionsSpray ? 'concerned' : 'happy');
+      handleSpeak(demoMsg);
       return;
     }
 
@@ -827,6 +1130,11 @@ function FarmerApp() {
         );
       }
 
+      if (textMentionsSprayAdvice(spokenText)) {
+        setSprayCheckVisible(true);
+        if (!weatherSnapshot) refreshWeatherSnapshot();
+      }
+
       // Deterministic mapping from reply intent to avatar clip (never random!)
       setAvatarState(data.intent ? intentToAvatarClip(data.intent) : data.avatarMood || 'idle');
       handleSpeak(spokenText, replyLang);
@@ -877,8 +1185,18 @@ function FarmerApp() {
       summary: body,
       spokenText: body,
     });
-    if (isOnline) {
+    if (isOnline && !profile.isDemo) {
+      pushedNotifIdsRef.current.add(nid);
       await setDoc(doc(db, 'farmers', profile.uid, 'notifications', nid), n).catch(() => {});
+      void aiFetch('/api/device/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: `${title}. ${body}`.slice(0, 1400),
+          source: 'weather',
+          urgent: true,
+        }),
+      }).catch(() => {});
     }
   };
 
@@ -886,7 +1204,7 @@ function FarmerApp() {
     if (!profile) return;
     const nextProfile = { ...profile, location: loc, updatedAt: new Date().toISOString() };
     setProfile(nextProfile);
-    if (isOnline) {
+    if (isOnline && !profile.isDemo) {
       await updateDoc(doc(db, 'farmers', profile.uid), {
         location: loc,
         updatedAt: nextProfile.updatedAt,
@@ -922,7 +1240,7 @@ function FarmerApp() {
       <div className="min-h-screen bg-[var(--kb-bg)] flex items-center justify-center p-6">
         <div className="text-center space-y-3">
           <div className="w-10 h-10 rounded-full border-4 border-[var(--kb-primary)] border-t-transparent animate-spin mx-auto" />
-          <p className="text-base font-semibold text-[var(--kb-text)]">Loading Kisan Mitra…</p>
+          <p className="text-base font-semibold text-[var(--kb-text)]">Loading Avni…</p>
         </div>
       </div>
     );
@@ -958,7 +1276,7 @@ function FarmerApp() {
             className="text-2xl text-[var(--kb-primary)] whitespace-nowrap shrink-0 min-h-[48px] inline-flex items-center"
             style={{ fontFamily: 'var(--font-heading)' }}
           >
-            Kisan Mitra
+            Avni
           </button>
 
           {/* Desktop 6-tab navigation */}
@@ -993,6 +1311,22 @@ function FarmerApp() {
 
           {/* Primary right zone */}
           <div className="flex items-center gap-2 shrink-0">
+            {profile && (
+              <button
+                type="button"
+                onClick={() => setDailySnapOpen(true)}
+                aria-label="Open Daily Snap and Streak"
+                className="min-h-[48px] px-2.5 sm:px-3 rounded-[6px] border border-[var(--kb-accent)] bg-[var(--kb-warn-bg)] text-[var(--kb-text)] inline-flex items-center gap-1.5 text-sm font-bold whitespace-nowrap shrink-0 tabular-nums"
+              >
+                <Star className="w-4 h-4 text-[var(--kb-accent)] shrink-0" />
+                <span>{profile.streakCount ?? 0}</span>
+                {getEarnedStars(Math.max(profile.streakCount ?? 0, profile.longestStreak ?? 0)).length > 0 && (
+                  <span className="hidden sm:inline text-xs text-[var(--kb-text-muted)]">
+                    ({getEarnedStars(Math.max(profile.streakCount ?? 0, profile.longestStreak ?? 0)).length}★)
+                  </span>
+                )}
+              </button>
+            )}
             {!isOnline && (
               <span className="inline-flex items-center gap-1 text-sm font-bold text-[var(--kb-accent)] whitespace-nowrap">
                 <WifiOff className="w-4 h-4" />
@@ -1023,6 +1357,34 @@ function FarmerApp() {
           </div>
         </div>
       </header>
+
+      {/* Clearly labelled persistent DEMO MODE banner with one-tap reset */}
+      {profile?.isDemo && (
+        <div className="bg-[var(--kb-warn-bg)] border-b-2 border-[var(--kb-accent)] px-4 py-2.5">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-left">
+            <p className="text-sm font-bold text-[var(--kb-text)]">
+              DEMO MODE — Clearly labelled fictional data (sample leaf, 7-day streak, field timeline &amp; demo officer alert). Real records are untouched.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleResetDemo}
+                className="min-h-[40px] px-3 rounded-[6px] border border-[var(--kb-accent)] bg-[var(--kb-surface)] text-[var(--kb-text)] text-xs font-bold inline-flex items-center gap-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset demo</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExitDemo}
+                className="min-h-[40px] px-3 rounded-[6px] bg-[var(--kb-primary)] text-[var(--kb-primary-ink)] text-xs font-bold"
+              >
+                Exit demo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Responsive Split */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 pt-4 pb-24 lg:pb-10">
@@ -1072,6 +1434,7 @@ function FarmerApp() {
                 onSpeak={handleSpeak}
                 isNarrowScreen={isNarrowScreen}
                 isBubbleMode={isAvatarBubble}
+                onEnterDemo={handleEnterDemo}
               />
             ) : (
               <div className="space-y-4">
@@ -1115,6 +1478,9 @@ function FarmerApp() {
                       </h1>
                     </div>
 
+                    {/* Overview video card on /demo alongside all existing Demo Mode features */}
+                    {profile.isDemo && <DemoOverviewVideo />}
+
                     {/* MOST PROMINENT ACTION 1: Voice / Mic command & farming question bar */}
                     <VoiceBar
                       language={language}
@@ -1140,6 +1506,25 @@ function FarmerApp() {
                       onClearSafetyBanner={() => setSafetyBanner(null)}
                     />
 
+                    {/* Automatic rain/wind forecast & PPE card whenever spray advice comes up */}
+                    {sprayCheckVisible && (
+                      <div className="space-y-1.5">
+                        <SpraySafetyCard
+                          weatherSnapshot={weatherSnapshot}
+                          loading={weatherLoading}
+                          onRefreshWeather={profile.isDemo ? undefined : refreshWeatherSnapshot}
+                          title="Before spraying — live forecast & gear check"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setSprayCheckVisible(false)}
+                          className="text-xs font-semibold text-[var(--kb-text-muted)] underline"
+                        >
+                          Hide spray check
+                        </button>
+                      </div>
+                    )}
+
                     {/* MOST PROMINENT ACTION 2: Primary Crop Check button */}
                     <button
                       type="button"
@@ -1156,6 +1541,26 @@ function FarmerApp() {
                         </div>
                       </div>
                       <ChevronRight className="w-6 h-6 shrink-0" />
+                    </button>
+
+                    {/* Live Daily Snap action row */}
+                    <button
+                      type="button"
+                      onClick={() => setDailySnapOpen(true)}
+                      className="w-full min-h-[68px] p-4 rounded-[6px] bg-[var(--kb-warn-bg)] hover:bg-[var(--kb-surface-alt)] border border-[var(--kb-accent)] text-left flex items-center justify-between gap-4 transition-colors"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-11 h-11 rounded-[6px] bg-[var(--kb-accent)] text-[var(--kb-accent-ink)] flex items-center justify-center shrink-0">
+                          <Video className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-lg font-bold text-[var(--kb-text)]">Live Daily Snap</div>
+                          <div className="text-sm text-[var(--kb-text-muted)] tabular-nums">
+                            5–10s live camera · Streak: {profile.streakCount ?? 0} (every {normalizeStreakInterval(profile.streakIntervalDays ?? 1)}d)
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-5 h-5 text-[var(--kb-text)] shrink-0" />
                     </button>
 
                     {/* Secondary farm actions as clean ledger rows (varied layout, no card grid) */}
@@ -1192,6 +1597,29 @@ function FarmerApp() {
 
                       <button
                         type="button"
+                        onClick={() => {
+                          setAskOfficerContext({
+                            crop: profile.mainCrops?.[0] || 'tomato',
+                            fieldName: 'Main field',
+                          });
+                          setAskOfficerOpen(true);
+                        }}
+                        className="w-full min-h-[68px] px-5 py-4 text-left flex items-center justify-between gap-4 hover:bg-[var(--kb-surface-alt)] transition-colors"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <Send className="w-6 h-6 text-[var(--kb-primary)] shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-lg font-bold text-[var(--kb-text)]">Ask an officer</div>
+                            <div className="text-sm text-[var(--kb-text-muted)]">
+                              Share a photo &amp; history only after your consent; get reply notifications.
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-5 h-5 text-[var(--kb-text-muted)] shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => setLossOpen(true)}
                         className="w-full min-h-[68px] px-5 py-4 text-left flex items-center justify-between gap-4 border-l-4 border-l-[var(--kb-alert)] hover:bg-[var(--kb-surface-alt)] transition-colors"
                       >
@@ -1213,6 +1641,13 @@ function FarmerApp() {
                     profile={profile}
                     language={language}
                     previousChecks={cropChecks}
+                    dailySnaps={dailySnaps}
+                    weatherSnapshot={weatherSnapshot}
+                    onRefreshWeather={profile.isDemo ? undefined : refreshWeatherSnapshot}
+                    onAskOfficer={(opts) => {
+                      setAskOfficerContext(opts);
+                      setAskOfficerOpen(true);
+                    }}
                     guidedHighlightMode={cropCheckHighlight}
                     onClearHighlight={() => setCropCheckHighlight(null)}
                     guidedFill={
@@ -1221,6 +1656,7 @@ function FarmerApp() {
                     guidedSubmitNonce={
                       guidedSubmitState.form === 'crop_check' ? guidedSubmitState.nonce : 0
                     }
+                    onOpenDailySnap={() => setDailySnapOpen(true)}
                     onSaved={(rec) => {
                       setCropChecks((prev) => [rec, ...prev]);
                       addDiaryEntry({
@@ -1228,10 +1664,17 @@ function FarmerApp() {
                         crop: rec.crop,
                         season: rec.season,
                         title: rec.analysis.healthy
-                          ? `Healthy ${rec.crop} leaf`
-                          : `${rec.crop}: ${rec.analysis.likelyDisease || 'Check needed'}`,
+                          ? `Healthy ${rec.crop} leaf (${rec.fieldName || 'Main field'})`
+                          : `${rec.crop}: ${rec.analysis.likelyDisease || 'Check needed'} (${rec.fieldName || 'Main field'})`,
                         summary: rec.analysis.spokenSummary,
                         spokenText: rec.analysis.spokenSummary,
+                        details: {
+                          fieldName: rec.fieldName || 'Main field',
+                          identifiedCrop: rec.identifiedCrop || rec.crop,
+                          confidence: rec.analysis.confidence,
+                          severity: rec.analysis.severity,
+                          remedySource: rec.remedy ? 'checked_remedy_table' : 'none',
+                        },
                         photoDataUrl: rec.photoDataUrl,
                         previousPhotoDataUrl: rec.previousPhotoDataUrl,
                       });
@@ -1293,6 +1736,8 @@ function FarmerApp() {
                     onAvatarState={setAvatarState}
                     onSpeak={handleSpeak}
                     isOnline={isOnline}
+                    initialSnapshot={weatherSnapshot}
+                    onSnapshotLoaded={(snap) => setWeatherSnapshot(snap)}
                   />
                 )}
 
@@ -1322,6 +1767,14 @@ function FarmerApp() {
                   <NotificationsView
                     language={language}
                     notifications={notifications}
+                    officerRequests={officerRequests}
+                    onOpenAskOfficer={() => {
+                      setAskOfficerContext({
+                        crop: profile.mainCrops?.[0] || 'tomato',
+                        fieldName: 'Main field',
+                      });
+                      setAskOfficerOpen(true);
+                    }}
                     onAcknowledge={handleAcknowledgeNotif}
                     onSpeak={handleSpeak}
                   />
@@ -1454,6 +1907,26 @@ function FarmerApp() {
           speechSpeed={speechSpeed}
           isOnline={isOnline}
           pendingSyncCount={pendingSyncCount}
+          enhancedThemeUnlocked={enhancedUnlocked || Boolean(profile.enhancedThemeUnlocked)}
+          enhancedThemeEnabled={enhancedEnabled}
+          onToggleEnhancedTheme={(enabled) => {
+            setEnhancedEnabled(enabled);
+            if (isOnline && !profile.isDemo) {
+              updateDoc(doc(db, 'farmers', profile.uid), {
+                enhancedThemeEnabled: enabled,
+                updatedAt: new Date().toISOString(),
+              }).catch(() => {});
+            }
+          }}
+          onChangeStreakInterval={(days: StreakIntervalDays) => {
+            setProfile((prev) => (prev ? { ...prev, streakIntervalDays: days } : prev));
+            if (isOnline && !profile.isDemo) {
+              updateDoc(doc(db, 'farmers', profile.uid), {
+                streakIntervalDays: days,
+                updatedAt: new Date().toISOString(),
+              }).catch(() => {});
+            }
+          }}
           onSyncNow={syncOfflineQueue}
           onChangeLanguage={handleSelectLanguage}
           onChangeAddressTerm={handleChangeAddressTerm}
@@ -1466,6 +1939,10 @@ function FarmerApp() {
           onSignOut={() => {
             stopSpeaking();
             setSettingsOpen(false);
+            if (profile.isDemo) {
+              handleExitDemo();
+              return;
+            }
             signOut(auth);
           }}
           canInstallPwa={Boolean(installEvent)}
@@ -1473,6 +1950,97 @@ function FarmerApp() {
             if (!installEvent) return;
             await installEvent.prompt();
             setInstallEvent(null);
+          }}
+        />
+      )}
+
+      {/* Live-camera-only Daily Snap Modal */}
+      {profile && (
+        <DailySnapModal
+          open={dailySnapOpen}
+          onClose={() => setDailySnapOpen(false)}
+          profile={profile}
+          language={language}
+          isOnline={isOnline}
+          weatherSnapshot={weatherSnapshot}
+          onRefreshWeather={profile.isDemo ? undefined : refreshWeatherSnapshot}
+          onAvatarState={setAvatarState}
+          onSpeak={handleSpeak}
+          onSafetyEvent={(s) => {
+            setSafetyBanner(s);
+            setDailySnapOpen(false);
+            navigateTab('home');
+          }}
+          onReplyCountBump={bumpReplyCount}
+          onCompleted={({ record, streakUpdate, serverTimeISO }) => {
+            setDailySnaps((prev) => [record, ...prev]);
+            setProfile((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    streakCount: streakUpdate.nextStreak,
+                    longestStreak: streakUpdate.nextLongestStreak,
+                    lastSnapServerAt: serverTimeISO,
+                    lastSnapBucket: streakUpdate.currentBucket,
+                    streakStars: streakUpdate.starsEarned,
+                    enhancedThemeUnlocked: streakUpdate.enhancedThemeUnlocked,
+                    ...(streakUpdate.newlyUnlockedTheme ? { enhancedThemeEnabled: true } : {}),
+                  }
+                : prev
+            );
+            if (streakUpdate.enhancedThemeUnlocked) {
+              markEnhancedUnlocked(streakUpdate.newlyUnlockedTheme);
+            }
+            addDiaryEntry({
+              type: 'crop_check',
+              crop: record.crop,
+              title: `Daily Snap: ${record.crop} (${record.fieldName})`,
+              summary: `${record.analysis.spokenSummary}\nAction: ${record.actionPromptLabel}. Confidence: ${record.analysis.confidence}, Severity: ${record.analysis.severity}.`,
+              spokenText: record.analysis.spokenSummary,
+              details: {
+                sourceType: 'daily_snap',
+                fieldName: record.fieldName,
+                actionPrompt: record.actionPromptLabel,
+                serverTimeISO,
+                streakCredited: record.streakCredited,
+                streakCountAfter: record.streakCountAfter,
+                ...(record.gps ? { gps: record.gps } : {}),
+              },
+              photoDataUrl: record.thumbnailDataUrl,
+            });
+          }}
+        />
+      )}
+
+      {/* Ask an Officer Modal (explicit consent required before sharing photo/history) */}
+      {profile && (
+        <AskOfficerModal
+          open={askOfficerOpen}
+          onClose={() => setAskOfficerOpen(false)}
+          profile={profile}
+          isOnline={isOnline}
+          initialCrop={askOfficerContext.crop}
+          initialFieldName={askOfficerContext.fieldName}
+          initialPhotoDataUrl={askOfficerContext.photoDataUrl}
+          cropChecks={cropChecks}
+          dailySnaps={dailySnaps}
+          onSpeak={handleSpeak}
+          onSubmitted={(req) => {
+            setOfficerRequests((prev) => [req, ...prev]);
+            if (profile.isDemo) {
+              const demoReplyNotif: AppNotification = {
+                id: `demo_notif_q_${Date.now()}`,
+                ownerId: profile.uid,
+                type: 'info',
+                title: `[DEMO] Question saved: ${req.crop} (${req.fieldName})`,
+                body: `Fictional demo mode recorded your question (${req.sharePhoto ? 'photo included' : 'no photo'}, ${req.shareHistory ? 'history included' : 'no history'}). Real officers were not notified.`,
+                spokenText: 'Demo question saved locally.',
+                read: false,
+                source: 'demo_officer_request',
+                createdAt: new Date().toISOString(),
+              };
+              setNotifications((prev) => [demoReplyNotif, ...prev]);
+            }
           }}
         />
       )}

@@ -36,6 +36,11 @@
           var isDark = saved ? saved === 'dark' : prefersDark;
           document.documentElement.classList.toggle('dark', isDark);
           document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+          var enhUnlocked = localStorage.getItem('khet_bahi_enhanced_unlocked') === 'true';
+          var enhEnabled = localStorage.getItem('khet_bahi_enhanced_enabled');
+          if (enhUnlocked && enhEnabled !== 'false') {
+            document.documentElement.setAttribute('data-enhanced-theme', 'true');
+          }
         } catch (e) {}
       })();
     </script>

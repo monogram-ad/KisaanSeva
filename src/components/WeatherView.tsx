@@ -18,6 +18,7 @@ import type {
   WeatherSnapshot,
 } from '../shared/types.ts';
 import { t } from '../i18n/translations.ts';
+import { SpraySafetyCard } from './SpraySafetyCard.tsx';
 
 interface WeatherViewProps {
   profile: FarmerProfile;
@@ -29,6 +30,8 @@ interface WeatherViewProps {
   isOnline: boolean;
   guidedFill?: { nonce: number; field: string; value: string } | null;
   guidedSubmitNonce?: number;
+  initialSnapshot?: WeatherSnapshot | null;
+  onSnapshotLoaded?: (snap: WeatherSnapshot) => void;
 }
 
 interface SearchCandidate {
@@ -61,6 +64,8 @@ export function WeatherView({
   isOnline,
   guidedFill = null,
   guidedSubmitNonce = 0,
+  initialSnapshot = null,
+  onSnapshotLoaded,
 }: WeatherViewProps) {
   const [searchQuery, setSearchQuery] = useState(
     profile.pincode || profile.village || ''
@@ -69,15 +74,19 @@ export function WeatherView({
   const [pendingLoc, setPendingLoc] = useState<ConfirmedLocation | null>(
     profile.location ?? null
   );
-  const [snapshot, setSnapshot] = useState<WeatherSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<WeatherSnapshot | null>(initialSnapshot);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
+    if (profile.isDemo && initialSnapshot) {
+      setSnapshot(initialSnapshot);
+      return;
+    }
     readCachedWeatherSnapshot().then((cached) => {
       if (cached && !snapshot) setSnapshot(cached);
     });
-    if (profile.location?.confirmed && isOnline) {
+    if (profile.location?.confirmed && isOnline && !profile.isDemo) {
       loadWeather(profile.location);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -127,7 +136,10 @@ export function WeatherView({
         cached: data.cached,
       };
       setSnapshot(snap);
-      await cacheWeatherSnapshot(snap);
+      onSnapshotLoaded?.(snap);
+      if (!profile.isDemo) {
+        await cacheWeatherSnapshot(snap);
+      }
 
       // Fire weather warning notification if heavy rain/heat/wind soon
       const urgentDay = data.daily.slice(0, 2).find((d) => d.rainProb >= 70 || d.tempMax >= 41 || d.windMaxKmh >= 30);
@@ -441,6 +453,14 @@ export function WeatherView({
               ))}
             </ul>
           </div>
+
+          {/* Rain/Wind spray safety & PPE check */}
+          <SpraySafetyCard
+            weatherSnapshot={snapshot}
+            loading={loading}
+            onRefreshWeather={profile.isDemo ? undefined : () => loadWeather(snapshot.location)}
+            title="Spray readiness check"
+          />
 
           {/* 7-day forecast ledger rows */}
           <div className="kb-card overflow-hidden">

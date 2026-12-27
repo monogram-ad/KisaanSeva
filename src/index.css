@@ -64,6 +64,58 @@
   color-scheme: dark;
 }
 
+/* Unlocked at 15 check-ins (kept permanently once earned): Heritage Brass & Deep Peacock Bahi */
+html[data-enhanced-theme="true"] {
+  --kb-bg: #EFE7D3;
+  --kb-surface: #FFFDF6;
+  --kb-surface-alt: #E5D9BC;
+  --kb-text: #1D1811;
+  --kb-text-muted: #4E4332;
+  --kb-primary: #0B4F55;
+  --kb-primary-hover: #083B40;
+  --kb-primary-ink: #FFFDF6;
+  --kb-accent: #C7820E;
+  --kb-accent-hover: #AD6F08;
+  --kb-accent-ink: #1B1203;
+  --kb-alert: #A43022;
+  --kb-alert-bg: #F8E5E2;
+  --kb-alert-ink: #FFFDF6;
+  --kb-border: #BFA878;
+  --kb-ok: #1E5230;
+  --kb-ok-bg: #DFECE2;
+  --kb-warn-bg: #F7E9C4;
+  --kb-info-bg: #DAEBEC;
+  --kb-shadow: 0 1px 2px rgba(29, 24, 17, 0.12);
+}
+
+html.dark[data-enhanced-theme="true"] {
+  --kb-bg: #0F1715;
+  --kb-surface: #182521;
+  --kb-surface-alt: #21322C;
+  --kb-text: #F4EBD6;
+  --kb-text-muted: #C7BB9D;
+  --kb-primary: #6CC7C0;
+  --kb-primary-hover: #83D4CE;
+  --kb-primary-ink: #0B1615;
+  --kb-accent: #F4BE4F;
+  --kb-accent-hover: #F8CB6C;
+  --kb-accent-ink: #1C1403;
+  --kb-alert: #EF7B69;
+  --kb-alert-bg: #3A201B;
+  --kb-alert-ink: #180A08;
+  --kb-border: #5E5236;
+  --kb-ok: #84CE97;
+  --kb-ok-bg: #182C20;
+  --kb-warn-bg: #332A14;
+  --kb-info-bg: #152B2B;
+  --kb-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+html[data-enhanced-theme="true"] .kb-card {
+  border-color: var(--kb-border);
+  border-top: 2px solid var(--kb-accent);
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);

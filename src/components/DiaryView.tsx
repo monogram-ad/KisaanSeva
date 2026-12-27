@@ -80,6 +80,10 @@ export function DiaryView({
   const handleAskDiary = async () => {
     if (!question.trim()) return;
     setErrorMsg('');
+    if (profile.isDemo) {
+      setErrorMsg('DEMO MODE: All sample diary rows are shown below. AI Diary Q&A requires a real signed-in account.');
+      return;
+    }
     if (!isOnline) {
       setErrorMsg('You are offline — your timeline below is still readable offline, and diary Q&A will work once connected.');
       return;

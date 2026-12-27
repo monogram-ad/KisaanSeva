@@ -21,6 +21,7 @@ type TranslationDict = Record<string, string>;
 
 const en: TranslationDict = {
   appName: 'Kisan Mitra',
+  agentName: 'Avni',
   chooseLanguage: 'Choose your language',
   chooseLanguageSub: 'You can change this any time in settings.',
   beta: 'Beta',
@@ -48,7 +49,7 @@ const en: TranslationDict = {
   addressKisanJi: 'Kisan ji',
   consentTitle: 'Share serious loss reports with agriculture officers',
   consentBody:
-    'If your crop loss is serious, I can share your name, phone number, confirmed village location, and crop loss details with local agriculture officers so they can help you. Without consent, Kisan Mitra still works fully, and nothing is sent to officers.',
+    'If your crop loss is serious, Avni can share your name, phone number, confirmed village location, and crop loss details with local agriculture officers so they can help you. Without consent, Avni still works fully, and nothing is sent to officers.',
   consentYes: 'Yes, I agree to share when loss is serious',
   consentReadAloud: 'Read consent aloud',
   signInBtn: 'Sign in',
@@ -80,9 +81,9 @@ const en: TranslationDict = {
   signOut: 'Sign out',
   samajhGaya: 'Samajh gaya',
   reportLoss: 'Report crop loss',
-  askAnythingPlaceholder: 'Speak or type your farming question…',
+  askAnythingPlaceholder: 'Speak or type your farming question for Avni…',
   // Home
-  homeWelcome: 'Namaste! How can I help your farm today?',
+  homeWelcome: 'Namaste! I am Avni. How can I help your farm today?',
   homeQuickCheck: 'Check a crop leaf',
   homeQuickCheckDesc: 'Take or upload a clear photo',
   homeQuickAdvice: 'Crop advice',
@@ -99,17 +100,22 @@ const en: TranslationDict = {
   // Crop Check
   cropCheckTitle: 'Check a leaf photo',
   pickCrop: 'Choose crop',
+  fieldLabel: 'Field / plot name',
+  fieldPlaceholder: 'e.g., North plot, Field 1',
   takePhoto: 'Take photo',
   uploadPhoto: 'Upload photo',
   analyzeLeaf: 'Check leaf',
+  detectedCropLabel: 'Avni saw',
+  correctCropLabel: 'Correct crop if wrong',
+  generalVisionNote: 'Powered by general Gemini vision — not a custom disease model or dataset. Treatment comes only from the checked remedy table.',
   lowConfidenceTitle: 'Photo is not clear enough for a diagnosis',
   lowConfidenceBody:
-    'I cannot give a reliable diagnosis from this photo. Please take a sharper daylight photo of a single affected leaf, or contact your local Krishi Vigyan Kendra (KVK) or Kisan Call Centre 1800-180-1551.',
+    'I am not sure from this photo. Please take a closer, sharper daylight photo of a single affected leaf, or contact your local Krishi Vigyan Kendra (KVK) or Kisan Call Centre 1800-180-1551.',
   notLeafTitle: 'Please send a clear plant leaf photo',
   followUpBtn: 'Set 3-day follow-up reminder',
   followUpSet: '3-day follow-up reminder saved to Notifications.',
   oldVsNew: 'Compare previous and new photo',
-  nonChemicalFirst: 'Non-chemical steps (first)',
+  nonChemicalFirst: 'Checked remedy steps (non-chemical first)',
   preventionSteps: 'Prevention for next season',
   expertEscalation: 'When to contact an expert',
   unverifiedLabel: 'Not yet verified by an expert',
