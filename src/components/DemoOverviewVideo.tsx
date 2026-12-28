@@ -13,6 +13,7 @@ export const GOOGLE_FLOW_DEMO_PROMPT =
   'Scene 5: A tiny ESP32 text display beside a farmer showing a short plain-text weather alert. Warm, realistic, trustworthy tone, no flashy neon effects.';
 
 const DEMO_VIDEO_URL = '/demo-video/overview.mp4';
+const DEMO_VIDEO_VERSION = '2';
 
 interface DemoOverviewVideoProps {
   language?: LanguageCode;
@@ -72,7 +73,7 @@ export function DemoOverviewVideo({ language = 'en' }: DemoOverviewVideoProps) {
           <div className="rounded-[6px] overflow-hidden border border-[var(--kb-border)] bg-black aspect-video">
             <video
               key={reloadNonce}
-              src={`${DEMO_VIDEO_URL}${reloadNonce > 0 ? `?v=${reloadNonce}` : ''}`}
+              src={`${DEMO_VIDEO_URL}?v=${DEMO_VIDEO_VERSION}${reloadNonce > 0 ? `&r=${reloadNonce}` : ''}`}
               controls
               playsInline
               preload="metadata"

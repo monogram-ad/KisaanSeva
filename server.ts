@@ -464,7 +464,7 @@ app.get('/demo-video/:file', (req: Request, res: Response) => {
     res.status(404).type('text/plain').send(`Demo video not added yet: /demo-video/${file}`);
     return;
   }
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', 'public, max-age=300');
   res.type('video/mp4').sendFile(demoVideoPath);
 });
 app.use('/demo-video', (_req: Request, res: Response) => {
