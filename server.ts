@@ -452,12 +452,26 @@ app.use('/avatar', (_req: Request, res: Response) => {
   res.status(404).type('text/plain').send('Avatar clip not found');
 });
 
-// Single-source demo overview video route (served directly from public/demo/ so builds never duplicate it)
+// Single-source demo overview video route (serves from DEMO_VIDEO_URL if configured, else public/demo/)
 app.get('/demo-video/:file', (req: Request, res: Response) => {
   const file = String(req.params.file || '');
   if (!/^[a-z0-9_-]+\.mp4$/i.test(file)) {
     res.status(404).type('text/plain').send('Demo video not found');
     return;
+  }
+  if (file === 'overview.mp4') {
+    const externalUrl = (process.env.DEMO_VIDEO_URL || '').trim();
+    if (externalUrl) {
+      try {
+        const parsed = new URL(externalUrl);
+        if (parsed.protocol === 'https:') {
+          res.redirect(302, parsed.toString());
+          return;
+        }
+      } catch {
+        // Invalid URL ignored — fall through to local file
+      }
+    }
   }
   const demoVideoPath = path.resolve(__dirname, 'public', 'demo', file);
   if (!fs.existsSync(demoVideoPath)) {

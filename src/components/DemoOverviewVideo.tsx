@@ -13,7 +13,7 @@ export const GOOGLE_FLOW_DEMO_PROMPT =
   'Scene 5: A tiny ESP32 text display beside a farmer showing a short plain-text weather alert. Warm, realistic, trustworthy tone, no flashy neon effects.';
 
 const DEMO_VIDEO_URL = '/demo-video/overview.mp4';
-const DEMO_VIDEO_VERSION = '2';
+const DEMO_VIDEO_VERSION = '3';
 
 interface DemoOverviewVideoProps {
   language?: LanguageCode;
