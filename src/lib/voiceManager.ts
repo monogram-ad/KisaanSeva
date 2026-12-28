@@ -374,14 +374,30 @@ async function tryBrowserSpeech(
     utterance.pitch = 1.04;
 
     let resolved = false;
+    let speakTimer: number | null = null;
+    let checkTimer: number | null = null;
+    const clearTimers = () => {
+      if (speakTimer !== null) {
+        window.clearTimeout(speakTimer);
+        speakTimer = null;
+      }
+      if (checkTimer !== null) {
+        window.clearTimeout(checkTimer);
+        checkTimer = null;
+      }
+    };
     const finishResolve = (spoke: boolean, notice?: string) => {
       if (resolved) return;
       resolved = true;
+      clearTimers();
       resolve({ usedFallback: true, spoke, notice });
     };
 
     utterance.onstart = () => {
-      if (sessionId !== currentSpeechSession) return;
+      if (sessionId !== currentSpeechSession) {
+        finishResolve(false);
+        return;
+      }
       onStart?.();
       finishResolve(true);
     };
@@ -394,11 +410,42 @@ async function tryBrowserSpeech(
       finishResolve(false, ts(language, 'ttsUnavailable', { lang: meta.nativeName }));
     };
 
+    const synth = window.speechSynthesis;
+    const startUtterance = () => {
+      if (sessionId !== currentSpeechSession) {
+        finishResolve(false);
+        return;
+      }
+      try {
+        synth.speak(utterance);
+        // Only treat speech as started if the engine actually entered speaking/pending state;
+        // avoids falsely reporting success when Chrome silently drops an utterance.
+        checkTimer = window.setTimeout(() => {
+          if (sessionId !== currentSpeechSession) {
+            finishResolve(false);
+            return;
+          }
+          if (synth.speaking || synth.pending) {
+            finishResolve(true);
+          } else {
+            onFinish?.();
+            finishResolve(false, ts(language, 'ttsUnavailable', { lang: meta.nativeName }));
+          }
+        }, 350);
+      } catch {
+        onFinish?.();
+        finishResolve(false, ts(language, 'ttsUnavailable', { lang: meta.nativeName }));
+      }
+    };
+
     try {
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(utterance);
-      // Fallback resolve in case a browser doesn't fire onstart promptly
-      window.setTimeout(() => finishResolve(true), 250);
+      if (synth.speaking || synth.pending) {
+        // Defer speak() slightly after cancel() so Chrome/Edge do not swallow the new utterance
+        synth.cancel();
+        speakTimer = window.setTimeout(startUtterance, 50);
+      } else {
+        startUtterance();
+      }
     } catch {
       onFinish?.();
       finishResolve(false, ts(language, 'ttsUnavailable', { lang: meta.nativeName }));

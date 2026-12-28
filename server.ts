@@ -909,8 +909,10 @@ app.post('/api/ai/transcribe', async (req: Request, res: Response) => {
 
 // Bounded in-memory cache of real Gemini TTS audio clips keyed by language + text
 // Avoids burning daily TTS quota when farmers tap Sunao / replay or switch back to a recent phrase.
-const TTS_CACHE_MAX = 60;
+const TTS_CACHE_MAX = 100;
+const TTS_QUOTA_COOLDOWN_MS = 20 * 60 * 1000;
 const ttsAudioCache = new Map<string, { audioBase64: string; mimeType: string; betaNote: string }>();
+const ttsModelCooldownUntil = new Map<string, number>();
 
 function getCachedTts(key: string) {
   const hit = ttsAudioCache.get(key);
@@ -995,43 +997,89 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
       return;
     }
 
-    const interaction = await audioAi.interactions.create({
-      model: SERVER_AI_MODELS.tts,
-      input: [
-        {
-          type: 'text',
-          text,
-          annotations: [
+    const styleInstruction =
+      `Speak strictly in ${langMeta.englishName} (${bcp47}) — ${langMeta.promptDescription}. ` +
+      'Natural native Indian pronunciation; do NOT translate to English or use an English accent. ' +
+      'Young, warm, cheerful Indian female farm advisor named Avni speaking clearly at a gentle pace.';
+
+    const synthesizeWithModel = async (modelName: string) =>
+      audioAi.interactions.create({
+        model: modelName,
+        input: [
+          {
+            type: 'text',
+            text,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: styleInstruction,
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
             {
-              type: 'speech_metadata',
-              style:
-                `Speak strictly in ${langMeta.englishName} (${bcp47}) — ${langMeta.promptDescription}. ` +
-                'Use a natural native Indian pronunciation for this language. Do NOT translate to English or use an English accent. ' +
-                'Voice persona: young, warm, cheerful, friendly Indian female farm advisor named Avni speaking clearly at a gentle, easy-to-follow pace like a helpful sister.',
+              language: bcp47,
+              voice: 'Zephyr',
             },
           ],
         },
-      ],
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: [
-          {
-            language: bcp47,
-            voice: 'Zephyr',
-          },
-        ],
-      },
-      store: false,
-    });
+        store: false,
+      });
 
-    const audio = interaction.output_audio;
-    if (!audio?.data) {
-      logAiUsage({ route: '/api/ai/tts', uid: verifiedUid, ip, status: 200, outcome: 'fallback_empty', latencyMs: Date.now() - startMs, inputSize: text.length, ignoredClientOverrides });
+    const allModels = [SERVER_AI_MODELS.tts, SERVER_AI_MODELS.ttsFallback];
+    const now = Date.now();
+    const activeModels = allModels.filter((m) => (ttsModelCooldownUntil.get(m) ?? 0) <= now);
+    const modelsToTry = activeModels.length > 0 ? activeModels : allModels;
+
+    let audio: { data?: string; mime_type?: string } | undefined;
+    let usedModel: string | null = null;
+    let sawQuota = false;
+    let lastErrorInfo: { status: number; message: string } | null = null;
+
+    for (const modelName of modelsToTry) {
+      try {
+        const interaction = await synthesizeWithModel(modelName);
+        if (interaction.output_audio?.data) {
+          audio = interaction.output_audio;
+          usedModel = modelName;
+          ttsModelCooldownUntil.delete(modelName);
+          break;
+        }
+        lastErrorInfo = { status: 200, message: 'Empty audio response.' };
+      } catch (modelErr) {
+        const errInfo = getApiErrorInfo(modelErr);
+        const isModelQuota = errInfo.status === 429 || /rate limit|quota|resource_exhausted/i.test(errInfo.message);
+        if (isModelQuota) {
+          sawQuota = true;
+          ttsModelCooldownUntil.set(modelName, Date.now() + TTS_QUOTA_COOLDOWN_MS);
+        }
+        lastErrorInfo = errInfo;
+      }
+    }
+
+    if (!audio?.data || !usedModel) {
+      const outcome = sawQuota ? 'fallback_quota' : lastErrorInfo?.status === 200 ? 'fallback_empty' : 'fallback_error';
+      logAiUsage({
+        route: '/api/ai/tts',
+        uid: verifiedUid,
+        ip,
+        status: lastErrorInfo?.status ?? 200,
+        outcome,
+        latencyMs: Date.now() - startMs,
+        inputSize: text.length,
+        ignoredClientOverrides,
+      });
       res.json({
         fallback: true,
+        quotaExceeded: sawQuota,
         language,
         bcp47,
-        reason: langMeta.ttsNote || `Voice output is unavailable for ${langMeta.englishName} right now. Falling back to device speech or text.`,
+        reason: sawQuota
+          ? 'Daily cloud voice quota reached. Using device voice if available.'
+          : langMeta.ttsNote || `Voice output is unavailable for ${langMeta.englishName} right now. Falling back to device speech or text.`,
       });
       return;
     }
@@ -1043,12 +1091,22 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
     };
     setCachedTts(cacheKey, resultPayload);
 
-    logAiUsage({ route: '/api/ai/tts', uid: verifiedUid, ip, status: 200, outcome: 'ok', latencyMs: Date.now() - startMs, inputSize: text.length, ignoredClientOverrides });
+    logAiUsage({
+      route: '/api/ai/tts',
+      uid: verifiedUid,
+      ip,
+      status: 200,
+      outcome: usedModel === SERVER_AI_MODELS.tts ? 'ok' : 'ok_fallback_model',
+      latencyMs: Date.now() - startMs,
+      inputSize: text.length,
+      ignoredClientOverrides,
+    });
     res.json({
       fallback: false,
       audioBase64: resultPayload.audioBase64,
       mimeType: resultPayload.mimeType,
       voice: 'Zephyr',
+      model: usedModel,
       language,
       bcp47,
       betaNote: resultPayload.betaNote,
@@ -1067,6 +1125,29 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
   }
 });
 
+// Bounded in-memory cache + quota cooldown for /api/ai/translate so repeated language switches
+// are instant and a 429 on gemini-helium fails fast to gemini-3.5-flash-lite instead of stalling 30s+.
+const TRANSLATE_CACHE_MAX = 150;
+const TEXT_QUOTA_COOLDOWN_MS = 20 * 60 * 1000;
+const translateCache = new Map<string, string>();
+const textModelCooldownUntil = new Map<string, number>();
+
+function getCachedTranslation(key: string): string | null {
+  const hit = translateCache.get(key);
+  if (hit === undefined) return null;
+  translateCache.delete(key);
+  translateCache.set(key, hit);
+  return hit;
+}
+
+function setCachedTranslation(key: string, value: string): void {
+  if (translateCache.size >= TRANSLATE_CACHE_MAX) {
+    const oldest = translateCache.keys().next().value;
+    if (oldest) translateCache.delete(oldest);
+  }
+  translateCache.set(key, value);
+}
+
 // Server-side translation helper using existing GEMINI_API_KEY (authenticated + rate-limited)
 app.post('/api/ai/translate', async (req: Request, res: Response) => {
   const startMs = Date.now();
@@ -1081,11 +1162,6 @@ app.post('/api/ai/translate', async (req: Request, res: Response) => {
       return;
     }
     verifiedUid = user.uid;
-    const rate = enforceAiRateLimits({ uid: user.uid, ip });
-    if (!rate.allowed) {
-      res.status(429).json({ error: rate.message, retryAfterSec: rate.retryAfterSec });
-      return;
-    }
     const schema = z.object({
       text: z.string().min(1).max(1200),
       targetLanguage: LanguageSchema,
@@ -1096,21 +1172,85 @@ app.post('/api/ai/translate', async (req: Request, res: Response) => {
       return;
     }
     const { text, targetLanguage } = parsed.data;
+    const trimmed = text.trim();
     const meta = getLanguageMeta(targetLanguage);
-    const out = await ai.interactions.create({
-      model: SERVER_AI_MODELS.text,
-      input: text,
-      system_instruction: `Translate this short farming app confirmation or message accurately into ${meta.promptDescription}. Keep numbers, dates, phone numbers (14416, 112, 1800-180-1551), and the names Kisan Mitra and Avni unchanged. Output ONLY the translated text.`,
-      generation_config: { thinking_level: 'minimal' },
-      store: false,
+    const cacheKey = `${targetLanguage}::${trimmed}`;
+
+    const cached = getCachedTranslation(cacheKey);
+    if (cached !== null) {
+      logAiUsage({ route: '/api/ai/translate', uid: verifiedUid, ip, status: 200, outcome: 'cache_hit', latencyMs: Date.now() - startMs, inputSize: text.length, outputSize: cached.length, ignoredClientOverrides });
+      res.json({ translatedText: cached, targetLanguage, dir: meta.dir });
+      return;
+    }
+
+    const rate = enforceAiRateLimits({ uid: user.uid, ip });
+    if (!rate.allowed) {
+      res.status(429).json({ error: rate.message, retryAfterSec: rate.retryAfterSec });
+      return;
+    }
+
+    const allModels = [SERVER_AI_MODELS.text, SERVER_AI_MODELS.textFallback];
+    const now = Date.now();
+    const activeModels = allModels.filter((m) => (textModelCooldownUntil.get(m) ?? 0) <= now);
+    const modelsToTry = activeModels.length > 0 ? activeModels : allModels;
+
+    const systemInstruction = `Translate this short farming app confirmation or message accurately into ${meta.promptDescription}. Keep numbers, dates, phone numbers (14416, 112, 1800-180-1551), and the names Kisan Mitra and Avni unchanged. Output ONLY the translated text.`;
+
+    let translatedText: string | null = null;
+    let usedModel: string | null = null;
+    let lastError: unknown = null;
+
+    for (const modelName of modelsToTry) {
+      try {
+        const out = await ai.interactions.create(
+          {
+            model: modelName,
+            input: trimmed,
+            system_instruction: systemInstruction,
+            generation_config: { thinking_level: 'minimal' },
+            store: false,
+          },
+          { maxRetries: 0 }
+        );
+        const cleaned = clampOutputText((out.output_text || '').trim());
+        if (cleaned) {
+          translatedText = cleaned;
+          usedModel = modelName;
+          textModelCooldownUntil.delete(modelName);
+          break;
+        }
+      } catch (modelErr) {
+        const errInfo = getApiErrorInfo(modelErr);
+        const isQuota = errInfo.status === 429 || /rate limit|quota|resource_exhausted/i.test(errInfo.message);
+        if (isQuota) {
+          textModelCooldownUntil.set(modelName, Date.now() + TEXT_QUOTA_COOLDOWN_MS);
+        }
+        lastError = modelErr;
+      }
+    }
+
+    if (!translatedText || !usedModel) {
+      throw lastError ?? new Error('Translation unavailable right now.');
+    }
+
+    setCachedTranslation(cacheKey, translatedText);
+    logAiUsage({
+      route: '/api/ai/translate',
+      uid: verifiedUid,
+      ip,
+      status: 200,
+      outcome: usedModel === SERVER_AI_MODELS.text ? 'ok' : 'ok_fallback_model',
+      latencyMs: Date.now() - startMs,
+      inputSize: text.length,
+      outputSize: translatedText.length,
+      ignoredClientOverrides,
     });
-    const translatedText = clampOutputText((out.output_text || '').trim()) || text;
-    logAiUsage({ route: '/api/ai/translate', uid: verifiedUid, ip, status: 200, outcome: 'ok', latencyMs: Date.now() - startMs, inputSize: text.length, outputSize: translatedText.length, ignoredClientOverrides });
     res.json({ translatedText, targetLanguage, dir: meta.dir });
   } catch (err) {
     const info = getApiErrorInfo(err);
-    logAiUsage({ route: '/api/ai/translate', uid: verifiedUid, ip, status: info.status, outcome: 'error', latencyMs: Date.now() - startMs, ignoredClientOverrides });
-    res.status(info.status).json({ error: info.message });
+    const isQuota = info.status === 429 || /rate limit|quota|resource_exhausted/i.test(info.message);
+    logAiUsage({ route: '/api/ai/translate', uid: verifiedUid, ip, status: info.status, outcome: isQuota ? 'quota_exceeded' : 'error', latencyMs: Date.now() - startMs, ignoredClientOverrides });
+    res.status(info.status).json({ error: info.message, ...(isQuota ? { quotaExceeded: true } : {}) });
   }
 });
 

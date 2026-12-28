@@ -177,8 +177,22 @@ export function LocalGovtPage() {
     setErrorMsg('');
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch {
-      setErrorMsg('Google sign-in was cancelled or blocked.');
+    } catch (err) {
+      console.error('Officer Google sign-in error:', err);
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-blocked') {
+        setErrorMsg('Sign-in popup was blocked by your browser. Allow popups or open this app in a new tab.');
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setErrorMsg('Google sign-in popup was closed before completing.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setErrorMsg('This domain is not authorized for Google sign-in in Firebase Auth settings.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setErrorMsg('Google sign-in is not enabled in Firebase Console (Authentication → Sign-in method → Google).');
+      } else if (code) {
+        setErrorMsg(`Google sign-in failed (${code}).`);
+      } else {
+        setErrorMsg('Google sign-in was cancelled or blocked.');
+      }
     }
   };
 

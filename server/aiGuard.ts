@@ -14,8 +14,10 @@ import {
 // ---- Server-locked AI configuration (NEVER accepted from client) ----
 export const SERVER_AI_MODELS = {
   text: 'gemini-helium',
+  textFallback: 'gemini-3.5-flash-lite',
   transcribe: 'gemini-3.5-transcribe',
   tts: 'gemini-3.8-flash-lite-tts',
+  ttsFallback: 'gemini-3.8-flash-tts',
 } as const;
 
 export function safeParseAiJson(raw: string | undefined | null): unknown {

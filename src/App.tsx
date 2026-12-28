@@ -65,6 +65,7 @@ import {
   type ValidatedAppAction,
 } from './shared/appActions.ts';
 import {
+  ALL_LANGUAGE_CODES,
   getLanguageDir,
   getLanguageMeta,
   isSupportedLanguage,
@@ -351,8 +352,8 @@ function FarmerApp() {
           setLastReplyText(welcome);
           setLastReplyLanguage(profileLang);
         }
-      } catch {
-        // Ignore transient profile load errors; keep auth ready
+      } catch (err) {
+        console.error('Failed to load farmer profile on auth state change:', err);
       } finally {
         setAuthReady(true);
       }
@@ -748,7 +749,12 @@ function FarmerApp() {
       }
 
       const prevReply = lastReplyText.trim();
-      if (!prevReply || !isOnline || !auth.currentUser) {
+      const isBuiltInGreeting =
+        !prevReply ||
+        ALL_LANGUAGE_CODES.some(
+          (code) => t(code, 'homeWelcome').trim() === prevReply || t(code, 'demoWelcome').trim() === prevReply
+        );
+      if (isBuiltInGreeting || !isOnline || !auth.currentUser) {
         const welcome = t(lang, 'homeWelcome');
         setLastReplyText(welcome);
         setLastReplyLanguage(lang);

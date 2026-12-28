@@ -3,7 +3,7 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
 } from 'firebase/auth';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
   Volume2,
   ShieldCheck,
@@ -75,6 +75,8 @@ export function AuthScreen({
 
   const mapAuthError = (err: unknown): string => {
     const code = (err as { code?: string })?.code || '';
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
+
     if (code === 'auth/operation-not-allowed') {
       return 'Email/Password sign-in is not yet enabled in Firebase Console (Authentication → Sign-in method → Email/Password). Enable it to use phone + PIN demo login.';
     }
@@ -82,10 +84,31 @@ export function AuthScreen({
       return 'This phone number is already registered. Please switch to Sign in.';
     }
     if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-      return 'Phone number or 6-digit PIN did not match. Please check and retry.';
+      return 'Phone number or 6-digit PIN did not match. If you are new, switch to Create farmer profile.';
     }
     if (code === 'auth/weak-password') {
       return 'Please enter a valid 6-digit PIN.';
+    }
+    if (code === 'auth/too-many-requests') {
+      return 'Too many failed attempts. Please wait a minute and try again.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Network error while reaching the sign-in service. Check your internet connection and retry.';
+    }
+    if (code === 'auth/unauthorized-domain') {
+      return 'This app domain is not authorized in Firebase Auth settings.';
+    }
+    if (code === 'auth/user-disabled') {
+      return 'This account has been disabled.';
+    }
+    if (code === 'permission-denied' || /PERMISSION_DENIED|insufficient permissions/i.test(rawMsg)) {
+      return 'Signed in, but could not access your farmer profile due to database permissions.';
+    }
+    if (code === 'unavailable' || /client is offline/i.test(rawMsg)) {
+      return 'Could not reach your farmer profile database right now. Check your connection and retry.';
+    }
+    if (code) {
+      return `Sign-in failed (${code}). Please check your details and retry.`;
     }
     return 'Sign-in could not be completed. Check your connection and retry.';
   };
@@ -109,9 +132,21 @@ export function AuthScreen({
     onAvatarState('think');
     try {
       const email = phoneToDemoEmail(cleanPhone);
-      await signInWithEmailAndPassword(auth, email, pin);
+      const cred = await signInWithEmailAndPassword(auth, email, pin);
+      const snap = await getDoc(doc(db, 'farmers', cred.user.uid));
+      if (!snap.exists()) {
+        // Recover cleanly when Auth account exists from an interrupted signup without a Firestore profile doc
+        setMode('signup');
+        setErrorMsg(
+          'Your phone and PIN matched, but your farmer profile was not finished saving. Please complete the details below and tap Save & create profile.'
+        );
+        onAvatarState('ask');
+        return;
+      }
       onAvatarState('happy');
+      onSignedIn(snap.data() as FarmerProfile);
     } catch (err) {
+      console.error('Login error:', err);
       setErrorMsg(mapAuthError(err));
       onAvatarState('concerned');
     } finally {
@@ -198,8 +233,11 @@ export function AuthScreen({
     onAvatarState('think');
     try {
       const email = phoneToDemoEmail(cleanPhone);
-      const cred = await createUserWithEmailAndPassword(auth, email, pin);
-      const uid = cred.user.uid;
+      // Reuse existing authenticated user if finishing an interrupted signup for the same phone number
+      const uid =
+        auth.currentUser?.email?.toLowerCase() === email.toLowerCase()
+          ? auth.currentUser.uid
+          : (await createUserWithEmailAndPassword(auth, email, pin)).user.uid;
       const now = new Date().toISOString();
       const profile: FarmerProfile = {
         uid,
@@ -231,6 +269,7 @@ export function AuthScreen({
       onAvatarState('happy');
       onSignedIn(profile);
     } catch (err) {
+      console.error('Signup error:', err);
       setErrorMsg(mapAuthError(err));
       onAvatarState('concerned');
     } finally {
@@ -400,7 +439,16 @@ export function AuthScreen({
       )}
 
       {/* Main form */}
-      <div className="kb-card p-5 space-y-4">
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (busy) return;
+          if (mode === 'login') void handleLogin();
+          else handleOpenSignupConfirm();
+        }}
+        className="kb-card p-5 space-y-4"
+      >
         <PointTarget hideArrows={isBubbleMode} active={guidedField === 'phone'} direction={pointDir} label="Enter or speak phone number">
           <label className="block text-base font-bold text-[var(--kb-text)] mb-1.5">
             {t(language, 'phoneLabel')}
@@ -408,10 +456,17 @@ export function AuthScreen({
           <input
             type="tel"
             inputMode="numeric"
-            maxLength={10}
+            autoComplete="tel"
             value={phone}
             onFocus={() => setGuidedField('phone')}
-            onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+            onChange={(e) => {
+              const raw = e.target.value.replace(/\D/g, '');
+              const normalized =
+                raw.length > 10 && (raw.startsWith('91') || raw.startsWith('0'))
+                  ? raw.slice(-10)
+                  : raw.slice(0, 10);
+              setPhone(normalized);
+            }}
             placeholder="9876543210"
             className="w-full min-h-[50px] px-4 rounded-[6px] border border-[var(--kb-border)] bg-[var(--kb-bg)] text-lg font-semibold tabular-nums text-[var(--kb-text)]"
           />
@@ -425,6 +480,7 @@ export function AuthScreen({
           <input
             type="password"
             inputMode="numeric"
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
             maxLength={6}
             value={pin}
             onFocus={() => setGuidedField('pin')}
@@ -676,9 +732,8 @@ export function AuthScreen({
         )}
 
         <button
-          type="button"
+          type="submit"
           disabled={busy}
-          onClick={mode === 'login' ? handleLogin : handleOpenSignupConfirm}
           className="w-full min-h-[52px] rounded-[6px] bg-[var(--kb-primary)] hover:bg-[var(--kb-primary-hover)] text-[var(--kb-primary-ink)] text-base font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
         >
           {busy && <Loader2 className="w-5 h-5 animate-spin" />}
@@ -699,7 +754,7 @@ export function AuthScreen({
             </p>
           </div>
         )}
-      </div>
+      </form>
       </div>
 
       {/* Readback confirmation sheet before saving signup profile */}
