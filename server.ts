@@ -985,9 +985,10 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
       return;
     }
 
+    const AVNI_TTS_VOICE = 'Achernar';
     const langMeta = getLanguageMeta(language);
     const bcp47 = getBcp47Locale(language);
-    const cacheKey = `${language}::${bcp47}::${text.trim()}`;
+    const cacheKey = `${AVNI_TTS_VOICE}::${language}::${bcp47}::${text.trim()}`;
 
     const cached = getCachedTts(cacheKey);
     if (cached) {
@@ -996,7 +997,7 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
         fallback: false,
         audioBase64: cached.audioBase64,
         mimeType: cached.mimeType,
-        voice: 'Zephyr',
+        voice: AVNI_TTS_VOICE,
         language,
         bcp47,
         betaNote: cached.betaNote,
@@ -1014,7 +1015,7 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
     const styleInstruction =
       `Speak strictly in ${langMeta.englishName} (${bcp47}) — ${langMeta.promptDescription}. ` +
       'Natural native Indian pronunciation; do NOT translate to English or use an English accent. ' +
-      'Young, warm, cheerful Indian female farm advisor named Avni speaking clearly at a gentle pace.';
+      'Soft, gentle, sweet, youthful Indian girl / young woman voice (warm, light, feminine, never deep or masculine) named Avni, speaking clearly at a calm, friendly pace.';
 
     const synthesizeWithModel = async (modelName: string) =>
       audioAi.interactions.create({
@@ -1036,7 +1037,7 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
           speech_config: [
             {
               language: bcp47,
-              voice: 'Zephyr',
+              voice: AVNI_TTS_VOICE,
             },
           ],
         },
@@ -1119,7 +1120,7 @@ app.post('/api/ai/tts', async (req: Request, res: Response) => {
       fallback: false,
       audioBase64: resultPayload.audioBase64,
       mimeType: resultPayload.mimeType,
-      voice: 'Zephyr',
+      voice: AVNI_TTS_VOICE,
       model: usedModel,
       language,
       bcp47,

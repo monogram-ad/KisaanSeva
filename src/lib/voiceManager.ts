@@ -90,7 +90,10 @@ const NATIVE_VOICE_HINTS: Partial<Record<LanguageCode, RegExp>> = {
 };
 
 const FEMALE_VOICE_HINT =
-  /female|swara|neerja|heera|kalpana|lekha|aditi|kavya|priya|zira|samantha|tanishaa|aarohi|dhwani|pallavi|shruti|sapna|sobhana|uzma|gul|google.*(हिन्दी|বাংলা|தமிழ்|తెలుగు|मराठी|ગુજરાતી|ಕನ್ನಡ|മലയാളം|ਪੰਜਾਬੀ|اردو)|google uk english female/i;
+  /female|woman|girl|swara|neerja|heera|kalpana|lekha|aditi|kavya|priya|ananya|kajal|aashi|shreya|divya|meera|veena|sangeeta|nisha|rhea|zira|samantha|aria|ava|emma|sonia|natasha|susan|helen|karen|moira|tessa|fiona|victoria|allison|tanishaa|aarohi|dhwani|pallavi|shruti|sapna|sobhana|uzma|gul|achernar|aoede|leda|kore|vindemiatrix|google.*(हिन्दी|বাংলা|தமிழ்|తెలుగు|मराठी|ગુજરાતી|ಕನ್ನಡ|മലയാളം|ਪੰਜਾਬੀ|اردو)|google uk english female/i;
+
+const MALE_VOICE_HINT =
+  /\bmale\b|\bman\b|\bboy\b|madhur|prabhat|bashkar|manohar|niranjan|valluvar|mohan|gagan|midhun|asad|salman|rishi|hemant|ravi|amit|rahul|arjun|vikram|david|mark|james|george|daniel|alex|fred|tom|oliver|guy|ryan|andrew|brian|christopher|eric|roger|steffan|google uk english male/i;
 
 /**
  * Wait briefly for browser speechSynthesis voices to finish loading.
@@ -159,8 +162,23 @@ function selectPreferredFemaleVoice(
   // Never fall back to an English voice for non-English text.
   if (candidates.length === 0) return null;
 
-  const femaleHint = candidates.find((v) => FEMALE_VOICE_HINT.test(v.name));
-  return femaleHint ?? candidates[0] ?? null;
+  const isMale = (v: SpeechSynthesisVoice) => MALE_VOICE_HINT.test(v.name);
+
+  // 1. Prefer an explicitly female voice (and never match a male name)
+  const femaleMatch = candidates.find((v) => FEMALE_VOICE_HINT.test(v.name) && !isMale(v));
+  if (femaleMatch) return femaleMatch;
+
+  // 2. Otherwise prefer any non-male voice (e.g., Google/Neural regional voices)
+  const nonMaleCandidates = candidates.filter((v) => !isMale(v));
+  if (nonMaleCandidates.length > 0) {
+    return (
+      nonMaleCandidates.find((v) => /google|natural|neural|online/i.test(v.name)) ??
+      nonMaleCandidates[0]
+    );
+  }
+
+  // 3. Last resort only if the device has exclusively male voices for this native language
+  return candidates[0] ?? null;
 }
 
 export interface SpeakResult {
@@ -169,7 +187,7 @@ export interface SpeakResult {
 }
 
 /**
- * Speak text using server-side Gemini TTS (warm young cheerful female voice "Zephyr")
+ * Speak text using server-side Gemini TTS (soft, gentle young female voice "Achernar")
  * explicitly instructed in the selected language.
  * Falls back cleanly to browser speechSynthesis in the matching language when signed out,
  * in Demo Mode, offline, or when server TTS hits quota/errors.
@@ -202,7 +220,7 @@ export async function speakText(params: {
   speakingCleanup = finish;
 
   const langMeta = getLanguageMeta(language);
-  const cacheKey = `${language}::${trimmed.slice(0, 1200)}`;
+  const cacheKey = `achernar::${language}::${trimmed.slice(0, 1200)}`;
   const cached = getCachedClientTts(cacheKey);
   if (cached) {
     return playServerAudio(cached.audioBase64, cached.mimeType, rate, language, cached.betaNote, sessionId, onStart, finish);
@@ -370,8 +388,8 @@ async function tryBrowserSpeech(
     const bcp47 = getLanguageBcp47(language);
     if (voice) utterance.voice = voice;
     utterance.lang = voice?.lang || bcp47;
-    utterance.rate = Math.max(0.7, Math.min(1.35, 0.96 * rate));
-    utterance.pitch = 1.04;
+    utterance.rate = Math.max(0.7, Math.min(1.3, 0.94 * rate));
+    utterance.pitch = voice && MALE_VOICE_HINT.test(voice.name) ? 1.16 : 1.08;
 
     let resolved = false;
     let speakTimer: number | null = null;
